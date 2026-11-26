@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+"""Render a self-contained unvibe HTML walkthrough from a JSON trace spec.
+
+Uses Python 3 standard library only so it works identically across IDEs and OSes.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+import html
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+import sys
+
+
+class _CitationParser(HTMLParser):
+    """Parse generated HTML statically to verify IDs, links, and code citations."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.ids: list[str] = []
+        self.hrefs: list[str] = []
+        self.excerpts: list[str] = []
+        self._in_code = False
+        self._skip_depth = 0
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        elem_id = attr_map.get("id")
+        if elem_id:
+            self.ids.append(elem_id)
+        href = attr_map.get("href")
+        if href and href.startswith("#"):
+            self.hrefs.append(href[1:])
+        if tag == "code" and (attr_map.get("class") or "").startswith("language-"):
+            self._in_code = True
+            self._buf = []
+        elif self._in_code and tag == "a" and "step-link" in (attr_map.get("class") or "").split():
+            self._skip_depth += 1
+        elif self._skip_depth > 0:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._skip_depth > 0:
+            self._skip_depth -= 1
+            return
+        if self._in_code and tag == "code":
+            self.excerpts.append("".join(self._buf))
+            self._in_code = False
+            self._buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_code and self._skip_depth == 0:
+            self._buf.append(data)
+
+
+def sanitize_entry(entry: str) -> str:
+    """Convert an entry name into a filename-safe ASCII slug."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", entry).strip("-")
+    return cleaned or "entry"
+
+
+def resolve_output_path(root: Path, out: str | None, out_dir: str | None, entry: str | None) -> Path:
+    """Resolve the destination HTML path relative to project root with collision suffixing."""
+    if out:
+        raw = Path(out)
+        base = raw if raw.is_absolute() else root / raw
+    else:
+        raw_dir = Path(out_dir or ".docs")
+        target_dir = raw_dir if raw_dir.is_absolute() else root / raw_dir
+        stamp = datetime.now().strftime("%Y-%m-%d-%H%M")
+        slug = sanitize_entry(entry or "entry")
+        base = target_dir / f"{stamp}-{slug}-flow.html"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    if not base.exists():
+        return base
+    stem, suffix = base.stem, base.suffix or ".html"
+    index = 2
+    while True:
+        candidate = base.with_name(f"{stem}-{index}{suffix}")
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def read_source_lines(root: Path, rel_path: str, cache: dict[str, list[str]]) -> list[str]:
+    """Read and cache UTF-8 LF-normalized lines from a file strictly inside project root."""
+    key = rel_path.replace("\\", "/")
+    if key not in cache:
+        root_resolved = root.resolve()
+        full_path = (root_resolved / Path(key)).resolve()
+        if not full_path.is_relative_to(root_resolved):
+            raise ValueError(f"source path escapes project root: {rel_path}")
+        # Strict UTF-8 (with BOM stripping) avoids silent character corruption on non-UTF-8 files.
+        text = full_path.read_text(encoding="utf-8-sig")
+        cache[key] = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return cache[key]
+
+
+def slice_lines(lines: list[str], start: int, end: int, label: str) -> str:
+    """Return the exact 1-based inclusive line slice from cached source lines."""
+    if start < 1 or end < start or end > len(lines):
+        raise ValueError(f"{label}: line range {start}-{end} out of bounds (1-{len(lines)})")
+    return "\n".join(lines[start - 1 : end])
+
+
+def render_chunk_inner(text: str, links: list[dict], step_id: int) -> str:
+    """HTML-escape chunk text and insert .step-link anchors without extra whitespace."""
+    if not links:
+        return html.escape(text, quote=False)
+    # Locate non-overlapping insertion points in order of appearance.
+    insertions: list[tuple[int, int]] = []
+    search_from = 0
+    for link in links:
+        after = link["after"]
+        target = int(link["target"])
+        idx = text.find(after, search_from)
+        if idx < 0:
+            idx = text.find(after)
+        if idx < 0:
+            raise ValueError(f"step {step_id}: link anchor {after!r} not found in chunk")
+        pos = idx + len(after)
+        insertions.append((pos, target))
+        search_from = pos
+    insertions.sort(key=lambda item: item[0])
+    parts: list[str] = []
+    cursor = 0
+    for pos, target in insertions:
+        parts.append(html.escape(text[cursor:pos], quote=False))
+        parts.append(f'<a class="step-link" href="#n{target}">→ {target}</a>')
+        cursor = pos
+    parts.append(html.escape(text[cursor:], quote=False))
+    return "".join(parts)
+
+
+def render_chunks(step: dict, lines: list[str]) -> tuple[str, str]:
+    """Build all .chunk spans for a step and return (code_html, expected_source)."""
+    step_id = int(step["id"])
+    start, end = int(step["start"]), int(step["end"])
+    expected = slice_lines(lines, start, end, f"step {step_id}")
+    chunks = step.get("chunks") or []
+    if not chunks:
+        raise ValueError(f"step {step_id}: at least one chunk is required")
+
+    spans: list[str] = []
+    expected_cursor = start
+    for idx, ch in enumerate(chunks):
+        c_start, c_end = int(ch["start"]), int(ch["end"])
+        if c_start < expected_cursor:
+            raise ValueError(
+                f"step {step_id} chunk {idx + 1}: overlapping start line {c_start} (cursor at {expected_cursor})"
+            )
+        if c_start > expected_cursor:
+            gap = lines[expected_cursor - 1 : c_start - 1]
+            if any(line.strip() for line in gap):
+                raise ValueError(
+                    f"step {step_id} chunk {idx + 1}: skipped non-blank lines {expected_cursor}-{c_start - 1}"
+                )
+            # Attach preceding blank lines to the following chunk per page.md.
+            c_start = expected_cursor
+        if idx == len(chunks) - 1 and c_end < end:
+            tail = lines[c_end:end]
+            if any(line.strip() for line in tail):
+                raise ValueError(
+                    f"step {step_id}: chunks end at line {c_end}, missing non-blank lines through {end}"
+                )
+            # Attach trailing blank lines at the end of the step to its last chunk.
+            c_end = end
+        chunk_text = slice_lines(lines, c_start, c_end, f"step {step_id} chunk {idx + 1}")
+        if not chunk_text.strip():
+            raise ValueError(f"step {step_id} chunk {idx + 1}: empty or whitespace-only chunk")
+        # Include the newline separating this chunk from the next so textContent matches source.
+        if c_end < end:
+            chunk_text += "\n"
+        tip_text = (ch.get("tip") or "").strip()
+        if not tip_text:
+            raise ValueError(f"step {step_id} chunk {idx + 1}: tip must not be empty")
+        tip_attr = html.escape(tip_text, quote=True)
+        src_val = ch.get("src")
+        src_attr = f' data-src="{html.escape(src_val, quote=True)}"' if src_val else ""
+        inner = render_chunk_inner(chunk_text, ch.get("links") or [], step_id)
+        spans.append(f'<span class="chunk" tabindex="0"{src_attr} data-tip="{tip_attr}">{inner}</span>')
+        expected_cursor = c_end + 1
+
+    if expected_cursor - 1 != end:
+        raise ValueError(
+            f"step {step_id}: chunks end at line {expected_cursor - 1}, expected {end}"
+        )
+    return "".join(spans), expected
+
+
+def build_file_tree(steps: list[dict], unconnected: list[str]) -> str:
+    """Build nested <ul> HTML representing the project directory tree and step anchors."""
+    tree: dict = {}
+
+    def insert_file(rel_path: str) -> dict:
+        node = tree
+        parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
+        for part in parts[:-1]:
+            node = node.setdefault(part + "/", {})
+        return node.setdefault(parts[-1], {"__funcs__": {}})
+
+    for step in steps:
+        file_node = insert_file(step["file"])
+        file_node["__funcs__"].setdefault(step["function"], []).append(int(step["id"]))
+    for rel_path in unconnected:
+        insert_file(rel_path)
+
+    def render_node(node: dict) -> str:
+        items: list[str] = []
+        # Directories first, then files, preserving stable alphabetical order.
+        dirs = sorted(k for k in node if k.endswith("/"))
+        files = sorted(k for k in node if not k.endswith("/") and k != "__funcs__")
+        for d in dirs:
+            items.append(f"<li>{html.escape(d)}<ul>{render_node(node[d])}</ul></li>")
+        for f in files:
+            funcs: dict[str, list[int]] = node[f]["__funcs__"]
+            if not funcs:
+                items.append(f"<li>{html.escape(f)}</li>")
+            else:
+                func_items = []
+                for fn_name, ids in funcs.items():
+                    anchors = "".join(f'<a href="#n{i}">{i}</a>' for i in ids)
+                    func_items.append(f"<li>{html.escape(fn_name)}{anchors}</li>")
+                items.append(f"<li>{html.escape(f)}<ul>{''.join(func_items)}</ul></li>")
+        return "".join(items)
+
+    return render_node(tree)
+
+
+def verify_html(html_text: str, expected_excerpts: list[str]) -> None:
+    """Statically verify duplicate IDs, internal link targets, and verbatim citations."""
+    parser = _CitationParser()
+    parser.feed(html_text)
+
+    seen: set[str] = set()
+    dups = [i for i in parser.ids if i in seen or seen.add(i)]
+    if dups:
+        raise ValueError(f"duplicate HTML IDs found: {sorted(set(dups))}")
+
+    missing_targets = [h for h in parser.hrefs if h not in seen]
+    if missing_targets:
+        raise ValueError(f"broken internal links: {sorted(set(missing_targets))}")
+
+    if len(parser.excerpts) != len(expected_excerpts):
+        raise ValueError(
+            f"excerpt count mismatch: HTML has {len(parser.excerpts)}, expected {len(expected_excerpts)}"
+        )
+    for idx, (got, exp) in enumerate(zip(parser.excerpts, expected_excerpts), start=1):
+        got_lf = got.replace("\r\n", "\n").replace("\r", "\n")
+        if got_lf != exp:
+            raise ValueError(f"citation mismatch in step {idx}")
+
+
+CSS = """:root { --ink:#1c1917; --sub:#57534e; --line:#e7e5e4; --bg:#f5f5f4; --card:#fff; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink);
+  font:15px/1.7 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+header { background:#1c1917; color:#fafaf9; padding:18px 22px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+header h1 { margin:0; font-size:20px; }
+header p { margin:4px 0 0; color:#d6d3d1; font-size:13px; }
+#toc-btn { background:#fafaf9; color:#1c1917; border:0; padding:8px 14px; font-family:inherit; font-size:14px; line-height:1; cursor:pointer; }
+.layout { display:flex; align-items:flex-start; gap:12px; max-width:1440px; margin:0 auto; padding:12px; }
+main { flex:1; min-width:0; margin:0; padding:4px 4px 24px; }
+h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
+.map { position:sticky; top:12px; width:400px; flex:none; max-height:calc(100vh - 24px);
+  overflow:auto; background:var(--card); border:1px solid var(--line); padding:12px 14px 14px; margin:0; }
+.ftree, .ftree ul { list-style:none; margin:0; padding:0; }
+.ftree ul { margin-left:0.95em; padding-left:0.75em; border-left:1px solid var(--line); }
+.ftree li { margin:3px 0; font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; white-space:nowrap; }
+.ftree a { display:inline-block; min-width:1.5em; margin-left:6px; padding:0 5px;
+  background:#1c1917; color:#fafaf9; text-decoration:none; text-align:center; font-size:12px; }
+.ftree a:hover, .ftree a.here { background:#1d4ed8; }
+.ftree li.here { background:#e8eef8; }
+.row { background:var(--card); border:1px solid var(--line); padding:12px 14px 14px; margin:0 0 10px; }
+.meta { display:flex; gap:8px 12px; align-items:baseline; margin:0 0 8px; flex-wrap:wrap; }
+.ord { font:700 22px/1 ui-monospace,Consolas,"D2Coding",monospace; flex:none; }
+.call { color:var(--sub); font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; overflow-wrap:anywhere; }
+.brief { flex:1 0 100%; margin:0; font-weight:700; font-size:15px; line-height:1.45; }
+.file { font:12px/1.4 ui-monospace,Consolas,"D2Coding",monospace; color:var(--sub); margin:8px 0 4px; }
+.summary { margin:2px 0 12px; font-size:14px; }
+.chunk { border-radius:2px; cursor:help; }
+.chunk.active, .chunk:focus-visible { background:rgba(250,204,21,.20); box-shadow:inset 0 0 0 1px rgba(250,204,21,.55); outline:none; }
+pre.src a.step-link { color:#1c1917; background:#fde047; text-decoration:none; font-weight:700;
+  font-size:11px; line-height:1.4; padding:0 4px; margin-left:4px; border-radius:2px; white-space:nowrap; }
+#tip { position:fixed; z-index:30; max-width:520px; padding:8px 12px;
+  background:#fff; color:#1c1917; border:1px solid var(--line); font-family:inherit; font-size:13px; line-height:1.45;
+  box-shadow:0 6px 18px rgba(0,0,0,.12); pointer-events:none; }
+#tip .tip-src { display:block; margin-top:6px; color:#a8a29e; font-size:12px; }
+pre.src { margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
+  font:12.5px/1.55 ui-monospace,Consolas,"D2Coding",monospace; }
+pre.src code { font:inherit; color:inherit; background:transparent; }
+.tok-c { color:#6a9955; }
+.tok-s { color:#ce9178; }
+.tok-k { color:#569cd6; }
+.tok-n { color:#b5cea8; }
+.tok-a { color:#dcdcaa; }
+.tok-id { border-radius:2px; }
+.tok-id.id-hit { background:rgba(56,189,248,.32); box-shadow:0 0 0 1px rgba(56,189,248,.7); }
+dialog { border:1px solid var(--line); padding:16px 18px 18px; max-width:360px; }
+dialog h2 { margin:0 0 8px; border:0; padding:0; font-size:16px; }
+dialog a { display:block; color:var(--ink); text-decoration:none; padding:3px 0; }
+dialog a:hover { color:#1d4ed8; }
+dialog form { margin:10px 0 0; }
+dialog button { font-family:inherit; font-size:14px; line-height:1; padding:6px 12px; cursor:pointer; }
+@media (max-width:900px) {
+  .layout { flex-direction:column; }
+  .map { position:sticky; top:0; width:auto; max-height:38vh; z-index:2; }
+}"""
+
+JS = r"""const LANGS = {
+  java: { kw:"abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while var record yield true false null", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  js: { kw:"async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield true false null undefined", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  ts: { kw:"abstract as async await break case catch class const continue debugger default delete do else enum export extends finally for from function if implements import in instanceof interface keyof let new of private protected public readonly return static super switch this throw try type typeof var void while with yield true false null undefined", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  python: { kw:"False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case", c:/#.*/ },
+  go: { kw:"break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil iota", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  rust: { kw:"as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  c: { kw:"auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while true false NULL nullptr class namespace template typename public private protected virtual override new delete", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  kotlin: { kw:"as break class continue do else false for fun if in interface is null object package return super this throw true try typealias val var when while by data enum sealed suspend override private protected public internal open companion", c:/\/\*[\s\S]*?\*\/|\/\/.*/ }
+};
+LANGS.javascript = LANGS.js; LANGS.typescript = LANGS.ts; LANGS.py = LANGS.python;
+LANGS.rs = LANGS.rust; LANGS.cpp = LANGS.c; LANGS.csharp = LANGS.c; LANGS.cs = LANGS.c; LANGS.kt = LANGS.kotlin;
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function paint(src, lang){
+  const spec = LANGS[lang];
+  const kw = spec ? new Set(spec.kw.split(" ")) : null;
+  const cSrc = spec ? spec.c.source : "(?!)";
+  const re = new RegExp(cSrc + '|"{3}[\\s\\S]*?"{3}|\'{3}[\\s\\S]*?\'{3}|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`|@[A-Za-z_][\\w]*|\\b\\d[\\d_.]*[fFdDlL]?\\b|(?<![\\p{L}\\p{N}_$])[\\p{L}_$][\\p{L}\\p{N}_$]*(?![\\p{L}\\p{N}_$])', "gu");
+  let out = "", i = 0, m;
+  while ((m = re.exec(src))) {
+    out += esc(src.slice(i, m.index));
+    const t = m[0];
+    let cls = "";
+    if (t.startsWith("/*") || t.startsWith("//") || ((lang === "python" || lang === "py") && t.startsWith("#"))) cls = "tok-c";
+    else if (t.startsWith('"') || t.startsWith("'") || t.startsWith("`")) cls = "tok-s";
+    else if (t.startsWith("@")) cls = "tok-a";
+    else if (kw && kw.has(t)) cls = "tok-k";
+    else if (/^\d/.test(t)) cls = "tok-n";
+    else if (/^[\p{L}_$]/u.test(t)) {
+      out += '<span class="tok-id" data-id="' + esc(t) + '">' + esc(t) + "</span>";
+      i = m.index + t.length;
+      continue;
+    }
+    out += cls ? '<span class="' + cls + '">' + esc(t) + "</span>" : esc(t);
+    i = m.index + t.length;
+  }
+  return out + esc(src.slice(i));
+}
+document.querySelectorAll("pre.src code").forEach(code => {
+  const m = (code.className || "").match(/language-([A-Za-z0-9_+-]+)/);
+  const lang = m ? m[1].toLowerCase() : "text";
+  code.querySelectorAll(".chunk").forEach(ch => {
+    [...ch.childNodes].forEach(node => {
+      if (node.nodeType !== 3) return;
+      const span = document.createElement("span");
+      span.innerHTML = paint(node.textContent, lang);
+      node.replaceWith(span);
+    });
+  });
+});
+const tip = document.getElementById("tip");
+let pinned = null;
+function clearActive() {
+  document.querySelectorAll(".chunk.active").forEach(el => {
+    el.classList.remove("active");
+    el.removeAttribute("aria-describedby");
+  });
+}
+function showTip(ch, clientX, clientY) {
+  tip.replaceChildren();
+  tip.appendChild(document.createTextNode(ch.dataset.tip || ""));
+  if (ch.dataset.src) {
+    const s = document.createElement("span");
+    s.className = "tip-src";
+    s.textContent = ch.dataset.src;
+    tip.appendChild(s);
+  }
+  tip.hidden = false;
+  clearActive();
+  ch.classList.add("active");
+  ch.setAttribute("aria-describedby", "tip");
+  tip.style.left = "0px";
+  tip.style.top = "0px";
+  let x = clientX + 14, y = clientY + 18;
+  const r = tip.getBoundingClientRect();
+  if (x + r.width > innerWidth - 8) x = Math.max(8, clientX - r.width - 14);
+  if (y + r.height > innerHeight - 8) y = Math.max(8, clientY - r.height - 12);
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+function hideTip() {
+  if (pinned) return;
+  tip.hidden = true;
+  tip.replaceChildren();
+  clearActive();
+}
+function closePinned() {
+  pinned = null;
+  tip.hidden = true;
+  tip.replaceChildren();
+  clearActive();
+}
+document.querySelectorAll("pre.src .chunk").forEach(ch => {
+  ch.addEventListener("mouseenter", e => { if (!pinned) showTip(ch, e.clientX, e.clientY); });
+  ch.addEventListener("mousemove", e => { if (!pinned) showTip(ch, e.clientX, e.clientY); });
+  ch.addEventListener("mouseleave", hideTip);
+  ch.addEventListener("focus", () => {
+    if (!pinned) {
+      const r = ch.getBoundingClientRect();
+      showTip(ch, r.left + 8, r.bottom);
+    }
+  });
+  ch.addEventListener("blur", hideTip);
+  ch.addEventListener("click", e => {
+    if (e.target.closest(".step-link")) return;
+    if (e.detail > 1) { closePinned(); return; }
+    e.preventDefault();
+    if (pinned === ch) { closePinned(); return; }
+    pinned = ch;
+    showTip(ch, e.clientX, e.clientY);
+  });
+  ch.addEventListener("keydown", e => {
+    if (e.target.closest(".step-link")) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (pinned === ch) { closePinned(); return; }
+      pinned = ch;
+      const r = ch.getBoundingClientRect();
+      showTip(ch, r.left + 8, r.bottom);
+    }
+  });
+});
+let activeId = null;
+function clearIdHits() {
+  document.querySelectorAll(".tok-id.id-hit").forEach(el => el.classList.remove("id-hit"));
+  activeId = null;
+}
+document.addEventListener("dblclick", e => {
+  const tok = e.target.closest(".tok-id");
+  if (!tok) return;
+  const row = tok.closest("article.row");
+  const name = tok.dataset.id;
+  if (!row || !name) return;
+  const key = row.id + ":" + name;
+  if (activeId === key) { clearIdHits(); return; }
+  clearIdHits();
+  activeId = key;
+  row.querySelectorAll(".tok-id").forEach(el => {
+    if (el.dataset.id === name) el.classList.add("id-hit");
+  });
+});
+document.addEventListener("click", e => {
+  if (activeId && !e.target.closest(".tok-id")) clearIdHits();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (pinned) closePinned();
+    if (activeId) clearIdHits();
+  }
+});
+const toc = document.getElementById("toc");
+document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
+document.querySelectorAll("#toc a").forEach(a => a.addEventListener("click", () => toc.close()));
+const byId = new Map();
+document.querySelectorAll(".ftree a").forEach(a => {
+  const id = a.getAttribute("href").slice(1);
+  if (!byId.has(id)) byId.set(id, []);
+  byId.get(id).push(a);
+});
+let current = "";
+function mark(id) {
+  if (!id || id === current) return;
+  current = id;
+  document.querySelectorAll(".ftree a.here, .ftree li.here").forEach(el => el.classList.remove("here"));
+  const map = document.getElementById("map");
+  (byId.get(id) || []).forEach(a => {
+    a.classList.add("here");
+    a.parentElement.classList.add("here");
+    const top = a.getBoundingClientRect().top - map.getBoundingClientRect().top + map.scrollTop - map.clientHeight / 2;
+    map.scrollTo({ top: Math.max(0, top) });
+  });
+}
+function pick() {
+  const articles = document.querySelectorAll("article.row");
+  let best = articles[0];
+  articles.forEach(el => { if (el.getBoundingClientRect().top <= 150) best = el; });
+  if (best) mark(best.id);
+}
+let ticking = false;
+window.addEventListener("scroll", () => {
+  if (ticking) return;
+  ticking = true;
+  requestAnimationFrame(() => { pick(); ticking = false; });
+}, { passive: true });
+window.addEventListener("resize", pick);
+pick();"""
+
+
+def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
+    """Assemble the complete standalone HTML document from a trace spec."""
+    lang = html.escape(spec.get("lang", "en"), quote=True)
+    title = html.escape(spec["title"])
+    subtitle = html.escape(spec.get("subtitle", ""))
+    labels = spec.get("labels") or {}
+    toc_label = html.escape(labels.get("toc", "Contents"))
+    close_label = html.escape(labels.get("close", "Close"))
+
+    sections = spec.get("sections") or []
+    section_titles = {s["id"]: s["title"] for s in sections}
+    steps = spec.get("steps") or []
+    unconnected = spec.get("unconnected") or []
+    if not steps and not unconnected:
+        raise ValueError("spec must include at least one step or unconnected file")
+
+    if sections:
+        toc_links = "".join(
+            f'<a href="#{html.escape(s["id"], quote=True)}">{html.escape(s["title"])}</a>'
+            for s in sections
+        )
+    else:
+        toc_links = "".join(
+            f'<a href="#n{int(st["id"])}">{int(st["id"])}. {html.escape(st["function"])}</a>'
+            for st in steps
+        )
+
+    tree_html = build_file_tree(steps, spec.get("unconnected") or [])
+    line_cache: dict[str, list[str]] = {}
+    main_parts: list[str] = []
+    expected_excerpts: list[str] = []
+    emitted_sections: set[str] = set()
+
+    for step in steps:
+        sec_id = step.get("section")
+        if sec_id and sec_id in section_titles and sec_id not in emitted_sections:
+            emitted_sections.add(sec_id)
+            main_parts.append(
+                f'<h2 id="{html.escape(sec_id, quote=True)}">{html.escape(section_titles[sec_id])}</h2>'
+            )
+        lines = read_source_lines(root, step["file"], line_cache)
+        chunks_html, expected = render_chunks(step, lines)
+        expected_excerpts.append(expected)
+        sid = int(step["id"])
+        file_rel = step["file"].replace("\\", "/")
+        code_lang = re.sub(r"[^A-Za-z0-9_+-]", "", step.get("language", "text")) or "text"
+        main_parts.append(
+            f'<article class="row" id="n{sid}">'
+            f'<div class="meta">'
+            f'<span class="ord">{sid}</span>'
+            f'<span class="call">{html.escape(step["caller"])}</span>'
+            f'<span class="brief">{html.escape(step["brief"])}</span>'
+            f'</div>'
+            f'<p class="summary">{html.escape(step["summary"])}</p>'
+            f'<div class="file">{html.escape(file_rel)} {int(step["start"])}–{int(step["end"])}</div>'
+            f'<pre class="src"><code class="language-{code_lang}">{chunks_html}</code></pre>'
+            f'</article>'
+        )
+
+    doc = (
+        f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n'
+        f'<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<title>{title}</title>\n<style>\n{CSS}\n</style>\n</head>\n<body>\n'
+        f'<header><div><h1>{title}</h1><p>{subtitle}</p></div>'
+        f'<button id="toc-btn" type="button">{toc_label}</button></header>\n'
+        f'<dialog id="toc"><h2>{toc_label}</h2>{toc_links}'
+        f'<form method="dialog"><button type="submit">{close_label}</button></form></dialog>\n'
+        f'<div class="layout">'
+        f'<aside class="map" id="map"><ul class="ftree">{tree_html}</ul></aside>'
+        f'<main>{"".join(main_parts)}</main></div>\n'
+        f'<div id="tip" hidden></div>\n'
+        f'<script>\n{JS}\n</script>\n</body>\n</html>\n'
+    )
+    return doc, expected_excerpts
+
+
+def main() -> int:
+    """CLI entrypoint: read JSON spec, render HTML, verify citations, and write output."""
+    ap = argparse.ArgumentParser(description="Render an unvibe HTML walkthrough from a JSON spec.")
+    ap.add_argument("spec", help="Path to the JSON trace spec file")
+    ap.add_argument("--root", default=".", help="Project root directory for resolving source files")
+    ap.add_argument("--out", help="Exact output HTML file path")
+    ap.add_argument("--out-dir", default=".docs", help="Output directory when --out is omitted")
+    ap.add_argument("--entry", default="entry", help="Entry label used in the default filename")
+    args = ap.parse_args()
+
+    root_path = Path(args.root)
+    spec = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))
+    html_doc, expected = render_page(spec, root_path)
+    verify_html(html_doc, expected)
+    out_path = resolve_output_path(root_path, args.out, args.out_dir, args.entry)
+    with out_path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(html_doc)
+    print(out_path.as_posix())
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1)

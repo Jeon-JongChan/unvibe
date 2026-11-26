@@ -1,25 +1,23 @@
 # Prose rules
 
-After writing, check every `.brief`, `p.summary`, and `data-tip` against these rules and rewrite each failure as a whole line. Judge wording only, by the ordinary prose norms of the page language.
+After writing, review every `.brief`, `p.summary`, and `data-tip` against these rules. Rewrite each failing item as a whole to fit its rule, following the ordinary prose norms of the page language.
 
 ## Title (`.brief`)
 
-A natural noun phrase naming the result, as a person would write on a label. Fails if it ends on a finite verb, sounds unnatural in the page language, or only becomes a noun phrase by tacking on a stock nominalizing suffix.
+Use a natural noun phrase naming the result, as a person would write on a label. Avoid finite verbs or clause fragments forced into noun form.
 
 ## Summary (`p.summary`)
 
-Two or three full sentences, clipped and formal: input, output, and why. Fails if it is chatty, shortened into title style, or still unclear to someone who has not read the function.
+Explain input, output, and reason in two or three complete sentences. Avoid chatty tone or clipped title fragments; it must be clear to someone who has not read the function.
 
 ## Tooltip (`data-tip`)
 
-Must be clear while looking at one statement, without decoding the syntax. Fails if it:
+Explain the statement's input, output, and reason in about two sentences so it is clear without decoding syntax. Align with any accurate comment directly above the statement without copying it verbatim; never use a section banner comment as an explanation. For nested calls, explain only what is needed to understand the statement's role. For early returns, state what is returned and why. Avoid:
 
-- restates tokens ("calls X") without saying what goes in, what comes out, and why
-- stacks clauses so the result is hard to find
-- uses an unexplained term where a plain word exists
-
-Keep the source's function names; make the surrounding words plain.
+- empty filler that only says the step executes, or restating tokens ("calls X") without explaining input, output, and reason
+- stacking clauses so the result is hard to find
+- unexplained jargon where a plain word works
 
 ## Vocabulary
 
-One function, one name (its source name) across titles, summaries, and tips. One action, one word; no rotating synonyms. Never rename an identifier to sound softer.
+Use the exact source identifier for each function consistently across titles, summaries, and tooltips. Use one word per action instead of rotating synonyms, and never rename an identifier.
