@@ -329,11 +329,12 @@ h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); pad
 .ftree a:hover, .ftree a.here, .ftree a.branch:hover, .ftree a.branch.here { background:#1d4ed8; }
 .ftree li.here { background:#e8eef8; }
 .row { background:var(--card); border:1px solid var(--line); padding:12px 14px 14px; margin:0 0 10px; }
-.meta { display:flex; gap:4px 10px; align-items:baseline; margin:0 0 8px; flex-wrap:wrap; }
-.ord { font:700 22px/1 ui-monospace,Consolas,"D2Coding",monospace; flex:none; }
+.meta { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; align-items:baseline; margin:0 0 8px; }
+.ord { font:700 22px/1 ui-monospace,Consolas,"D2Coding",monospace; }
 .row.branch .ord { color:#b45309; }
 .brief { margin:0; font-weight:700; font-size:15px; line-height:1.45; }
-.call { flex:1 0 100%; color:var(--sub); font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; overflow-wrap:anywhere; }
+.call { grid-column:1 / -1; justify-self:start; color:var(--sub); font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; overflow-wrap:anywhere; }
+.call.has-callers { cursor:help; text-decoration:underline dotted #a8a29e; text-underline-offset:3px; }
 .file { font:12px/1.4 ui-monospace,Consolas,"D2Coding",monospace; color:var(--sub); margin:8px 0 4px; }
 .summary { margin:2px 0 12px; font-size:14px; }
 .chunk { border-radius:2px; cursor:help; }
@@ -360,6 +361,13 @@ pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
   background:#fff; color:#1c1917; border:1px solid var(--line); font-family:inherit; font-size:13px; line-height:1.45;
   box-shadow:0 6px 18px rgba(0,0,0,.12); pointer-events:none; }
 #tip .tip-src { display:block; margin-top:6px; color:#a8a29e; font-size:12px; }
+#peek { position:fixed; z-index:31; max-width:560px; padding:8px 10px;
+  background:#1c1917; color:#fafaf9; border:1px solid #44403c; border-radius:4px;
+  box-shadow:0 8px 22px rgba(0,0,0,.28); pointer-events:none; }
+#peek .peek-item + .peek-item { margin-top:8px; padding-top:8px; border-top:1px solid #44403c; }
+#peek .peek-head { font-size:12px; font-weight:700; color:#fde047; margin:0 0 4px; }
+#peek pre { margin:0; font:12px/1.45 ui-monospace,Consolas,"D2Coding",monospace; color:#e7e5e4; white-space:pre-wrap; overflow-wrap:anywhere; }
+#peek .peek-more { margin-top:6px; font-size:11px; color:#a8a29e; }
 pre.src { display:flex; align-items:flex-start; margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
   font:12.5px/20px ui-monospace,Consolas,"D2Coding",monospace; }
 pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; line-height:20px;
@@ -477,7 +485,10 @@ function closePinned() {
 }
 document.querySelectorAll("pre.src .chunk").forEach(ch => {
   ch.addEventListener("mouseenter", e => { if (!pinned) showTip(ch, e.clientX, e.clientY); });
-  ch.addEventListener("mousemove", e => { if (!pinned) showTip(ch, e.clientX, e.clientY); });
+  ch.addEventListener("mousemove", e => {
+    if (e.target.closest(".step-link")) { hideTip(); return; }
+    if (!pinned) showTip(ch, e.clientX, e.clientY);
+  });
   ch.addEventListener("mouseleave", hideTip);
   ch.addEventListener("focus", () => {
     if (!pinned) {
@@ -531,13 +542,111 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (pinned) closePinned();
     if (activeId) clearIdHits();
+    hidePeek();
   }
+});
+const peek = document.getElementById("peek");
+let peekTimer = 0;
+function cleanCodeText(el, maxLines) {
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll(".step-link").forEach(a => a.remove());
+  const lines = clone.textContent.replace(/\r\n?/g, "\n").split("\n");
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const indents = lines.filter(l => l.trim()).map(l => l.match(/^\s*/)[0].length);
+  const pad = indents.length ? Math.min(...indents) : 0;
+  const dedented = lines.map(l => l.slice(pad));
+  return (dedented.length > maxLines ? dedented.slice(0, maxLines).concat("…") : dedented).join("\n");
+}
+function hidePeek() {
+  clearTimeout(peekTimer);
+  peekTimer = 0;
+  peek.hidden = true;
+  peek.replaceChildren();
+}
+function showPeek(data, clientX, clientY) {
+  if (!data || !data.items.length) return;
+  peek.replaceChildren();
+  data.items.forEach(it => {
+    const block = document.createElement("div");
+    block.className = "peek-item";
+    const head = document.createElement("div");
+    head.className = "peek-head";
+    head.textContent = it.head;
+    const pre = document.createElement("pre");
+    pre.textContent = it.code;
+    block.append(head, pre);
+    peek.appendChild(block);
+  });
+  if (data.extra > 0) {
+    const more = document.createElement("div");
+    more.className = "peek-more";
+    more.textContent = "+" + data.extra;
+    peek.appendChild(more);
+  }
+  peek.hidden = false;
+  peek.style.left = "0px";
+  peek.style.top = "0px";
+  let x = clientX + 14, y = clientY + 18;
+  const r = peek.getBoundingClientRect();
+  if (x + r.width > innerWidth - 8) x = Math.max(8, clientX - r.width - 14);
+  if (y + r.height > innerHeight - 8) y = Math.max(8, clientY - r.height - 12);
+  peek.style.left = x + "px";
+  peek.style.top = y + "px";
+}
+function bindPeek(el, getData) {
+  let px = 0, py = 0;
+  el.addEventListener("mouseenter", e => {
+    clearTimeout(peekTimer);
+    px = e.clientX; py = e.clientY;
+    peekTimer = setTimeout(() => showPeek(getData(), px, py), 160);
+  });
+  el.addEventListener("mousemove", e => { px = e.clientX; py = e.clientY; });
+  el.addEventListener("mouseleave", hidePeek);
+  el.addEventListener("click", hidePeek);
+}
+const callersByTarget = new Map();
+document.querySelectorAll('pre.src a.step-link[href^="#n"]').forEach(a => {
+  const tid = a.getAttribute("href").slice(1);
+  const row = a.closest("article.row");
+  const ch = a.closest(".chunk");
+  if (!row || !ch) return;
+  let entry = callersByTarget.get(tid);
+  if (!entry) { entry = { items: [], seen: new Set(), extra: 0 }; callersByTarget.set(tid, entry); }
+  if (entry.seen.has(ch)) return;
+  entry.seen.add(ch);
+  if (entry.items.length < 3) {
+    const ord = row.querySelector(".ord")?.textContent || "";
+    const brief = row.querySelector(".brief")?.textContent || "";
+    entry.items.push({ head: "#" + ord + " · " + brief, code: cleanCodeText(ch, 6) });
+  } else {
+    entry.extra += 1;
+  }
+});
+document.querySelectorAll("article.row").forEach(row => {
+  const callers = callersByTarget.get(row.id);
+  const callEl = row.querySelector(".call");
+  if (!callers || !callEl) return;
+  callEl.classList.add("has-callers");
+  bindPeek(callEl, () => callers);
+});
+document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step-ref[href^="#n"]').forEach(a => {
+  bindPeek(a, () => {
+    const row = document.getElementById(a.getAttribute("href").slice(1));
+    if (!row) return null;
+    const ord = row.querySelector(".ord")?.textContent || "";
+    const brief = row.querySelector(".brief")?.textContent || "";
+    const file = row.querySelector(".file")?.textContent || "";
+    const code = row.querySelector("pre.src code");
+    return code ? { items: [{ head: "#" + ord + " · " + brief + (file ? " (" + file + ")" : ""), code: cleanCodeText(code, 8) }], extra: 0 } : null;
+  });
 });
 const toc = document.getElementById("toc");
 document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
 const tabs = [...document.querySelectorAll(".tabs .tab")];
 function showTab(panelId) {
   closePinned();
+  hidePeek();
   tabs.forEach(btn => {
     const active = btn.getAttribute("aria-controls") === panelId;
     btn.classList.toggle("active", active);
@@ -580,6 +689,7 @@ function pick() {
 }
 let ticking = false;
 window.addEventListener("scroll", () => {
+  hidePeek();
   if (ticking) return;
   ticking = true;
   requestAnimationFrame(() => { pick(); ticking = false; });
@@ -681,6 +791,7 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'<section class="summary-card"><h2>{algorithms_label}</h2>{algorithms_html}</section>'
         f'</div></section>\n'
         f'<div id="tip" hidden></div>\n'
+        f'<div id="peek" hidden></div>\n'
         f'<script>\n{JS}\n</script>\n</body>\n</html>\n'
     )
     return doc, expected_excerpts

@@ -71,7 +71,7 @@ Each shown function is a leaf under its file, with one `<a href="#nN">` per exce
 
 ## Article
 
-Every `article` follows this exact order: `.meta` (`.ord`, `.brief`, `.call`), `p.summary`, and one `.file` + `pre.src` pair. Inside `.meta`, place `.brief` (the bold title) immediately after `.ord` on the left, and place `.call` (the muted caller line) below it on its own line (`flex: 1 0 100%`)—never push `.brief` to the right of `.call`. Each step holds one contiguous source excerpt. Do not add a bullet list below the code.
+Every `article` follows this exact order: `.meta` (`.ord`, `.brief`, `.call`), `p.summary`, and one `.file` + `pre.src` pair. Inside `.meta`, place `.brief` (the bold title) immediately after `.ord` on the left, and place `.call` (the muted caller line) below it on its own row—never push `.brief` to the right of `.call`. Each step holds one contiguous source excerpt. Do not add a bullet list below the code.
 
 - `.brief` and `p.summary`: follow [tone.md](tone.md).
 - `.call`: caller as `path/File.ext · function`. For entry steps, name what launches the entry (script, route, command) or mark it unresolved.
@@ -92,7 +92,7 @@ Wrap each logical statement in `<span class="chunk" tabindex="0" data-src="…" 
 
 Write `data-tip` prose following [tone.md](tone.md). Put origin metadata in `data-src`, not in code text: state whether the callee is project code or a library (with library name) in the page language, and omit `data-src` when a statement makes no call. Render `data-tip` and `data-src` with `textContent`, not `innerHTML` (style `#tip .tip-src` in `#a8a29e` by default).
 
-Support opening explanations via hover, click/tap, and keyboard (`tabindex="0"`, `aria-describedby`, `Enter`/`Space` to toggle, `Escape` to close). Clicking or activating `.step-link` must navigate only without toggling the tip. Highlight only the active chunk while its tip is open, and clear the highlight when hover, focus, or pinned selection ends.
+Support opening explanations via hover, click/tap, and keyboard (`tabindex="0"`, `aria-describedby`, `Enter`/`Space` to toggle, `Escape` to close). Clicking or activating `.step-link` must navigate only without toggling the tip. Highlight only the active chunk while its tip is open, and clear the highlight when hover, focus, or pinned selection ends. Optionally (built into `render.py`), render a lightweight hover preview (`#peek`, rendered via `textContent`) showing calling `.chunk` snippets when hovering `.call` and the target step's title plus first 8 code lines when hovering `.step-link`, `.ftree a`, or `.step-ref`.
 
 ## Highlight and syntax color
 

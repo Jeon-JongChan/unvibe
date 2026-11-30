@@ -74,6 +74,7 @@ Output is saved to `.docs/` by default (unless another directory is specified), 
 | Hover statement | Show floating tooltip with origin label |
 | Click / tap / `Enter` / `Space` | Pin or unpin tooltip on that statement |
 | Double-click identifier | Highlight all matching identifiers in the current step |
+| Hover `→ N`, tree/summary badge, or caller line | Preview target step code or calling statement (`render.py`) |
 | Click `→ N` badge | Jump to the called step |
 | `Esc` | Close pinned tooltip and clear identifier highlight |
 
