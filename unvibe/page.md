@@ -11,27 +11,53 @@ Replace `path/File.ext` and `language-*` with the real project-relative path and
   <div><h1>Title</h1><p>Timestamp. Numbers link the file tree and code steps.</p></div>
   <button id="toc-btn" type="button">Contents</button>
 </header>
+<nav class="tabs" role="tablist">
+  <button class="tab active" id="btn-flow" type="button" role="tab" aria-selected="true" aria-controls="tab-flow">Flow</button>
+  <button class="tab" id="btn-summary" type="button" role="tab" aria-selected="false" aria-controls="tab-summary">Libraries &amp; Algorithms</button>
+</nav>
 <dialog id="toc">
   <h2>Contents</h2>
-  <!-- one <a href="#pN"> per section, or <a href="#nN"> per step for short traces; clicking a link closes #toc -->
+  <!-- one <a href="#pN"> per section, or <a href="#nN"> per step for short traces; clicking a link closes #toc and switches to #tab-flow -->
   <form method="dialog"><button type="submit">Close</button></form>
 </dialog>
-<div class="layout">
-  <aside class="map" id="map"><ul class="ftree"><!-- full file tree, once --></ul></aside>
+<div class="layout" id="tab-flow" role="tabpanel" aria-labelledby="btn-flow">
+  <aside class="map" id="map"><ul class="ftree"><!-- full file tree, once; branch step anchors get class="branch" --></ul></aside>
   <main>
     <h2 id="p1">1. Section</h2>
-    <article class="row" id="n1">
+    <article class="row" id="n1"> <!-- add class="branch" for branch steps -->
       <div class="meta">
         <span class="ord">1</span>
-        <span class="call">caller path/File.ext · function</span>
         <span class="brief">short result</span>
+        <span class="call">caller path/File.ext · function</span>
       </div>
       <p class="summary">…</p>
       <div class="file">path/File.ext 61–83</div>
-      <pre class="src"><code class="language-text"><span class="chunk" tabindex="0" data-src="…" data-tip="…">…</span></code></pre>
+      <pre class="src"><span class="lnums" aria-hidden="true">61&#10;…&#10;83</span><code class="language-text"><span class="chunk" tabindex="0" data-src="…" data-tip="…">…</span></code></pre>
     </article>
   </main>
 </div>
+<section class="summary-panel" id="tab-summary" role="tabpanel" aria-labelledby="btn-summary" hidden>
+  <div class="summary-grid">
+    <section class="summary-card">
+      <h2>Libraries</h2>
+      <ul class="summary-list">
+        <li class="summary-item">
+          <div class="summary-head"><strong>library-name</strong><span class="step-refs"><a class="step-ref" href="#n1">1</a></span></div>
+          <p>Short role summary.</p>
+        </li>
+      </ul>
+    </section>
+    <section class="summary-card">
+      <h2>Algorithms</h2>
+      <ul class="summary-list">
+        <li class="summary-item">
+          <div class="summary-head"><strong>Algorithm name</strong><span class="step-refs"><a class="step-ref branch" href="#n2">2</a></span></div>
+          <p>Short algorithm summary.</p>
+        </li>
+      </ul>
+    </section>
+  </div>
+</section>
 <div id="tip" hidden></div>
 ```
 
@@ -39,17 +65,18 @@ Write visible UI labels (title, buttons, dialog text) in the page language. Incl
 
 ## File tree
 
-The tree shows where files live, not a call graph. Render one `aside.map#map`, sticky, with its own scrollbar (default width `400px`, `max-height: calc(100vh - 24px)`, `overflow: auto`). Below `900px`, stack it above `main` with a short sticky height. In `all` scope, list every analyzed project file; leave unconnected files without a step number.
+The tree shows where files live, not a call graph. Render one `aside.map#map`, sticky, with its own scrollbar (default width `400px`, `max-height: calc(100vh - 24px)`, `overflow: auto`). Below `900px`, stack it above `main` with a short sticky height. In `all` scope, list every analyzed project file; leave unconnected files without a step number. Collapse single-child directory chains that contain no sibling files or subdirectories onto one line joined with `/` (e.g., `src/main/java/com/example/` instead of nested one-child levels) to avoid wasted indentation.
 
 Each shown function is a leaf under its file, with one `<a href="#nN">` per excerpt.
 
 ## Article
 
-Every `article` follows this exact order: `.meta` (`.ord`, `.call`, `.brief`), `p.summary`, and one `.file` + `pre.src` pair. Each step holds one contiguous source excerpt. Do not add a bullet list below the code.
+Every `article` follows this exact order: `.meta` (`.ord`, `.brief`, `.call`), `p.summary`, and one `.file` + `pre.src` pair. Inside `.meta`, place `.brief` (the bold title) immediately after `.ord` on the left, and place `.call` (the muted caller line) below it on its own line (`flex: 1 0 100%`)—never push `.brief` to the right of `.call`. Each step holds one contiguous source excerpt. Do not add a bullet list below the code.
 
 - `.brief` and `p.summary`: follow [tone.md](tone.md).
 - `.call`: caller as `path/File.ext · function`. For entry steps, name what launches the entry (script, route, command) or mark it unresolved.
 - `.file`: `path/File.ext start–end` using an en dash. The range is inclusive, matches the excerpt, and uses a project-relative path that uniquely identifies the file.
+- `pre.src .lnums`: render small muted source line numbers (`start` through `end`, one per line, `aria-hidden="true"`, `user-select: none`) in a left gutter inside `pre.src` right before `code`, using the same fixed line-height as `code` so rows stay aligned without altering `code`'s text content for citation checks.
 
 ## Chunks
 
@@ -65,7 +92,7 @@ Wrap each logical statement in `<span class="chunk" tabindex="0" data-src="…" 
 
 Write `data-tip` prose following [tone.md](tone.md). Put origin metadata in `data-src`, not in code text: state whether the callee is project code or a library (with library name) in the page language, and omit `data-src` when a statement makes no call. Render `data-tip` and `data-src` with `textContent`, not `innerHTML` (style `#tip .tip-src` in `#a8a29e` by default).
 
-Close `#toc` whenever a link inside it is clicked. Support opening explanations via hover, click/tap, and keyboard (`tabindex="0"`, `aria-describedby`, `Enter`/`Space` to toggle, `Escape` to close). Clicking or activating `.step-link` must navigate only without toggling the tip. Highlight only the active chunk while its tip is open, and clear the highlight when hover, focus, or pinned selection ends.
+Support opening explanations via hover, click/tap, and keyboard (`tabindex="0"`, `aria-describedby`, `Enter`/`Space` to toggle, `Escape` to close). Clicking or activating `.step-link` must navigate only without toggling the tip. Highlight only the active chunk while its tip is open, and clear the highlight when hover, focus, or pinned selection ends.
 
 ## Highlight and syntax color
 
@@ -89,6 +116,12 @@ map.scrollTo({ top: Math.max(0, top) });
 Default active colors: `.ftree a.here` `#1d4ed8`, `.ftree li.here` background `#e8eef8`.
 
 Use a sans-serif font covering the page language for prose and monospace for code. Keep header and code blocks dark (default code background `#1e1e1e`).
+
+## Branch steps and summary tab
+
+Mark steps belonging to an alternate, error, or fallback path off the main/happy path with `.branch`: add `branch` to `article.row`, its `.ftree a` anchor, `.step-ref` badges, and any `.step-link` pointing to that step (or calling a shared step from an alternate/error branch). Default branch colors: `.row.branch .ord` `#b45309`, `.ftree a.branch` and `.step-ref.branch` background `#b45309` with `#fafaf9` text (still `#1d4ed8` on hover or `.here`), and `pre.src a.step-link.branch` background `#fb923c` with `#1c1917` text.
+
+Render `<nav class="tabs" role="tablist">` directly under `header` with two tabs: Flow (`#btn-flow` → `#tab-flow`) and Libraries & Algorithms (`#btn-summary` → `#tab-summary`, initially `hidden`). Ensure `.layout[hidden], .summary-panel[hidden] { display:none; }` so `display:flex` does not override `hidden`. Switching tabs updates `.active`, `aria-selected`, and `hidden`, closes any pinned tooltip, and re-runs the active-step scroll sync when returning to `#tab-flow`. Clicking any `#toc a` closes `#toc` and switches back to `#tab-flow`; clicking any `.step-ref` also switches back to `#tab-flow` before jumping to the target anchor. When either summary list is empty, render `<p class="summary-empty">` in the page language.
 
 ## Citation check
 

@@ -108,12 +108,12 @@ def slice_lines(lines: list[str], start: int, end: int, label: str) -> str:
     return "\n".join(lines[start - 1 : end])
 
 
-def render_chunk_inner(text: str, links: list[dict], step_id: int) -> str:
+def render_chunk_inner(text: str, links: list[dict], step_id: int, branch_ids: set[int]) -> str:
     """HTML-escape chunk text and insert .step-link anchors without extra whitespace."""
     if not links:
         return html.escape(text, quote=False)
     # Locate non-overlapping insertion points in order of appearance.
-    insertions: list[tuple[int, int]] = []
+    insertions: list[tuple[int, int, bool]] = []
     search_from = 0
     for link in links:
         after = link["after"]
@@ -124,20 +124,22 @@ def render_chunk_inner(text: str, links: list[dict], step_id: int) -> str:
         if idx < 0:
             raise ValueError(f"step {step_id}: link anchor {after!r} not found in chunk")
         pos = idx + len(after)
-        insertions.append((pos, target))
+        is_branch = bool(link.get("branch")) or target in branch_ids
+        insertions.append((pos, target, is_branch))
         search_from = pos
     insertions.sort(key=lambda item: item[0])
     parts: list[str] = []
     cursor = 0
-    for pos, target in insertions:
+    for pos, target, is_branch in insertions:
         parts.append(html.escape(text[cursor:pos], quote=False))
-        parts.append(f'<a class="step-link" href="#n{target}">→ {target}</a>')
+        cls = "step-link branch" if is_branch else "step-link"
+        parts.append(f'<a class="{cls}" href="#n{target}">→ {target}</a>')
         cursor = pos
     parts.append(html.escape(text[cursor:], quote=False))
     return "".join(parts)
 
 
-def render_chunks(step: dict, lines: list[str]) -> tuple[str, str]:
+def render_chunks(step: dict, lines: list[str], branch_ids: set[int]) -> tuple[str, str]:
     """Build all .chunk spans for a step and return (code_html, expected_source)."""
     step_id = int(step["id"])
     start, end = int(step["start"]), int(step["end"])
@@ -182,7 +184,7 @@ def render_chunks(step: dict, lines: list[str]) -> tuple[str, str]:
         tip_attr = html.escape(tip_text, quote=True)
         src_val = ch.get("src")
         src_attr = f' data-src="{html.escape(src_val, quote=True)}"' if src_val else ""
-        inner = render_chunk_inner(chunk_text, ch.get("links") or [], step_id)
+        inner = render_chunk_inner(chunk_text, ch.get("links") or [], step_id, branch_ids)
         spans.append(f'<span class="chunk" tabindex="0"{src_attr} data-tip="{tip_attr}">{inner}</span>')
         expected_cursor = c_end + 1
 
@@ -193,7 +195,7 @@ def render_chunks(step: dict, lines: list[str]) -> tuple[str, str]:
     return "".join(spans), expected
 
 
-def build_file_tree(steps: list[dict], unconnected: list[str]) -> str:
+def build_file_tree(steps: list[dict], unconnected: list[str], branch_ids: set[int]) -> str:
     """Build nested <ul> HTML representing the project directory tree and step anchors."""
     tree: dict = {}
 
@@ -216,7 +218,19 @@ def build_file_tree(steps: list[dict], unconnected: list[str]) -> str:
         dirs = sorted(k for k in node if k.endswith("/"))
         files = sorted(k for k in node if not k.endswith("/") and k != "__funcs__")
         for d in dirs:
-            items.append(f"<li>{html.escape(d)}<ul>{render_node(node[d])}</ul></li>")
+            # Collapse single-child directory chains (e.g. src/main/java/com/example/) onto one line.
+            label = d
+            child = node[d]
+            while True:
+                sub_dirs = [k for k in child if k.endswith("/")]
+                sub_files = [k for k in child if not k.endswith("/") and k != "__funcs__"]
+                if len(sub_dirs) == 1 and not sub_files:
+                    only_dir = sub_dirs[0]
+                    label += only_dir
+                    child = child[only_dir]
+                else:
+                    break
+            items.append(f"<li>{html.escape(label)}<ul>{render_node(child)}</ul></li>")
         for f in files:
             funcs: dict[str, list[int]] = node[f]["__funcs__"]
             if not funcs:
@@ -224,12 +238,43 @@ def build_file_tree(steps: list[dict], unconnected: list[str]) -> str:
             else:
                 func_items = []
                 for fn_name, ids in funcs.items():
-                    anchors = "".join(f'<a href="#n{i}">{i}</a>' for i in ids)
+                    anchors = "".join(
+                        f'<a class="branch" href="#n{i}">{i}</a>'
+                        if i in branch_ids
+                        else f'<a href="#n{i}">{i}</a>'
+                        for i in ids
+                    )
                     func_items.append(f"<li>{html.escape(fn_name)}{anchors}</li>")
                 items.append(f"<li>{html.escape(f)}<ul>{''.join(func_items)}</ul></li>")
         return "".join(items)
 
     return render_node(tree)
+
+
+def render_summary_list(
+    items: list[dict], desc_key: str, empty_label: str, branch_ids: set[int]
+) -> str:
+    """Render a summary list of libraries or algorithms with optional step references."""
+    if not items:
+        return f'<p class="summary-empty">{empty_label}</p>'
+    rows: list[str] = []
+    for item in items:
+        name = html.escape(str(item["name"]))
+        desc = html.escape(str(item.get(desc_key) or ""))
+        step_ids = [int(s) for s in (item.get("steps") or [])]
+        refs_html = ""
+        if step_ids:
+            anchors = "".join(
+                f'<a class="{"step-ref branch" if sid in branch_ids else "step-ref"}" href="#n{sid}">{sid}</a>'
+                for sid in step_ids
+            )
+            refs_html = f'<span class="step-refs">{anchors}</span>'
+        rows.append(
+            f'<li class="summary-item">'
+            f'<div class="summary-head"><strong>{name}</strong>{refs_html}</div>'
+            f'<p>{desc}</p></li>'
+        )
+    return f'<ul class="summary-list">{"".join(rows)}</ul>'
 
 
 def verify_html(html_text: str, expected_excerpts: list[str]) -> None:
@@ -264,7 +309,13 @@ header { background:#1c1917; color:#fafaf9; padding:18px 22px; display:flex; ali
 header h1 { margin:0; font-size:20px; }
 header p { margin:4px 0 0; color:#d6d3d1; font-size:13px; }
 #toc-btn { background:#fafaf9; color:#1c1917; border:0; padding:8px 14px; font-family:inherit; font-size:14px; line-height:1; cursor:pointer; }
+.tabs { display:flex; gap:4px; background:#292524; padding:0 22px; border-top:1px solid #44403c; }
+.tab { background:transparent; color:#d6d3d1; border:0; border-bottom:2px solid transparent; padding:10px 14px;
+  font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.tab:hover { color:#fafaf9; }
+.tab.active { color:#fafaf9; border-bottom-color:#fde047; }
 .layout { display:flex; align-items:flex-start; gap:12px; max-width:1440px; margin:0 auto; padding:12px; }
+.layout[hidden], .summary-panel[hidden] { display:none; }
 main { flex:1; min-width:0; margin:0; padding:4px 4px 24px; }
 h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
 .map { position:sticky; top:12px; width:400px; flex:none; max-height:calc(100vh - 24px);
@@ -274,26 +325,46 @@ h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); pad
 .ftree li { margin:3px 0; font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; white-space:nowrap; }
 .ftree a { display:inline-block; min-width:1.5em; margin-left:6px; padding:0 5px;
   background:#1c1917; color:#fafaf9; text-decoration:none; text-align:center; font-size:12px; }
-.ftree a:hover, .ftree a.here { background:#1d4ed8; }
+.ftree a.branch { background:#b45309; color:#fafaf9; }
+.ftree a:hover, .ftree a.here, .ftree a.branch:hover, .ftree a.branch.here { background:#1d4ed8; }
 .ftree li.here { background:#e8eef8; }
 .row { background:var(--card); border:1px solid var(--line); padding:12px 14px 14px; margin:0 0 10px; }
-.meta { display:flex; gap:8px 12px; align-items:baseline; margin:0 0 8px; flex-wrap:wrap; }
+.meta { display:flex; gap:4px 10px; align-items:baseline; margin:0 0 8px; flex-wrap:wrap; }
 .ord { font:700 22px/1 ui-monospace,Consolas,"D2Coding",monospace; flex:none; }
-.call { color:var(--sub); font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; overflow-wrap:anywhere; }
-.brief { flex:1 0 100%; margin:0; font-weight:700; font-size:15px; line-height:1.45; }
+.row.branch .ord { color:#b45309; }
+.brief { margin:0; font-weight:700; font-size:15px; line-height:1.45; }
+.call { flex:1 0 100%; color:var(--sub); font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; overflow-wrap:anywhere; }
 .file { font:12px/1.4 ui-monospace,Consolas,"D2Coding",monospace; color:var(--sub); margin:8px 0 4px; }
 .summary { margin:2px 0 12px; font-size:14px; }
 .chunk { border-radius:2px; cursor:help; }
 .chunk.active, .chunk:focus-visible { background:rgba(250,204,21,.20); box-shadow:inset 0 0 0 1px rgba(250,204,21,.55); outline:none; }
 pre.src a.step-link { color:#1c1917; background:#fde047; text-decoration:none; font-weight:700;
   font-size:11px; line-height:1.4; padding:0 4px; margin-left:4px; border-radius:2px; white-space:nowrap; }
+pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
+.summary-panel { max-width:1440px; margin:0 auto; padding:16px 12px 28px; }
+.summary-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px; align-items:start; }
+.summary-card { background:var(--card); border:1px solid var(--line); padding:14px 16px 16px; }
+.summary-card h2 { margin:0 0 12px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
+.summary-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+.summary-item { border-bottom:1px solid var(--line); padding-bottom:10px; }
+.summary-item:last-child { border-bottom:0; padding-bottom:0; }
+.summary-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; margin:0 0 4px; }
+.summary-head strong { font:700 14px/1.4 ui-monospace,Consolas,"D2Coding",monospace; }
+.summary-item p, .summary-empty { margin:0; font-size:14px; color:var(--sub); }
+.step-refs { display:inline-flex; gap:4px; flex-wrap:wrap; }
+.step-ref { display:inline-block; min-width:1.5em; padding:0 5px; background:#1c1917; color:#fafaf9;
+  text-decoration:none; text-align:center; font:12px/1.45 ui-monospace,Consolas,"D2Coding",monospace; }
+.step-ref.branch { background:#b45309; }
+.step-ref:hover { background:#1d4ed8; }
 #tip { position:fixed; z-index:30; max-width:520px; padding:8px 12px;
   background:#fff; color:#1c1917; border:1px solid var(--line); font-family:inherit; font-size:13px; line-height:1.45;
   box-shadow:0 6px 18px rgba(0,0,0,.12); pointer-events:none; }
 #tip .tip-src { display:block; margin-top:6px; color:#a8a29e; font-size:12px; }
-pre.src { margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
-  font:12.5px/1.55 ui-monospace,Consolas,"D2Coding",monospace; }
-pre.src code { font:inherit; color:inherit; background:transparent; }
+pre.src { display:flex; align-items:flex-start; margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
+  font:12.5px/20px ui-monospace,Consolas,"D2Coding",monospace; }
+pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; line-height:20px;
+  padding-right:12px; margin-right:12px; border-right:1px solid #333; user-select:none; }
+pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:transparent; }
 .tok-c { color:#6a9955; }
 .tok-s { color:#ce9178; }
 .tok-k { color:#569cd6; }
@@ -464,7 +535,24 @@ document.addEventListener("keydown", e => {
 });
 const toc = document.getElementById("toc");
 document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
-document.querySelectorAll("#toc a").forEach(a => a.addEventListener("click", () => toc.close()));
+const tabs = [...document.querySelectorAll(".tabs .tab")];
+function showTab(panelId) {
+  closePinned();
+  tabs.forEach(btn => {
+    const active = btn.getAttribute("aria-controls") === panelId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    const panel = document.getElementById(btn.getAttribute("aria-controls"));
+    if (panel) panel.hidden = !active;
+  });
+  if (panelId === "tab-flow") pick();
+}
+tabs.forEach(btn => btn.addEventListener("click", () => showTab(btn.getAttribute("aria-controls"))));
+document.querySelectorAll("#toc a").forEach(a => a.addEventListener("click", () => {
+  toc.close();
+  showTab("tab-flow");
+}));
+document.querySelectorAll(".step-ref").forEach(a => a.addEventListener("click", () => showTab("tab-flow")));
 const byId = new Map();
 document.querySelectorAll(".ftree a").forEach(a => {
   const id = a.getAttribute("href").slice(1);
@@ -508,6 +596,11 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
     labels = spec.get("labels") or {}
     toc_label = html.escape(labels.get("toc", "Contents"))
     close_label = html.escape(labels.get("close", "Close"))
+    tab_flow_label = html.escape(labels.get("tabFlow", "Flow"))
+    tab_summary_label = html.escape(labels.get("tabSummary", "Libraries & Algorithms"))
+    libraries_label = html.escape(labels.get("libraries", "Libraries"))
+    algorithms_label = html.escape(labels.get("algorithms", "Algorithms"))
+    empty_label = html.escape(labels.get("empty", "None"))
 
     sections = spec.get("sections") or []
     section_titles = {s["id"]: s["title"] for s in sections}
@@ -515,6 +608,8 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
     unconnected = spec.get("unconnected") or []
     if not steps and not unconnected:
         raise ValueError("spec must include at least one step or unconnected file")
+
+    branch_ids = {int(st["id"]) for st in steps if st.get("branch")}
 
     if sections:
         toc_links = "".join(
@@ -527,7 +622,7 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
             for st in steps
         )
 
-    tree_html = build_file_tree(steps, spec.get("unconnected") or [])
+    tree_html = build_file_tree(steps, unconnected, branch_ids)
     line_cache: dict[str, list[str]] = {}
     main_parts: list[str] = []
     expected_excerpts: list[str] = []
@@ -541,23 +636,29 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
                 f'<h2 id="{html.escape(sec_id, quote=True)}">{html.escape(section_titles[sec_id])}</h2>'
             )
         lines = read_source_lines(root, step["file"], line_cache)
-        chunks_html, expected = render_chunks(step, lines)
+        chunks_html, expected = render_chunks(step, lines, branch_ids)
         expected_excerpts.append(expected)
         sid = int(step["id"])
+        row_cls = "row branch" if sid in branch_ids else "row"
         file_rel = step["file"].replace("\\", "/")
         code_lang = re.sub(r"[^A-Za-z0-9_+-]", "", step.get("language", "text")) or "text"
+        lnums = "\n".join(str(n) for n in range(int(step["start"]), int(step["end"]) + 1))
         main_parts.append(
-            f'<article class="row" id="n{sid}">'
+            f'<article class="{row_cls}" id="n{sid}">'
             f'<div class="meta">'
             f'<span class="ord">{sid}</span>'
-            f'<span class="call">{html.escape(step["caller"])}</span>'
             f'<span class="brief">{html.escape(step["brief"])}</span>'
+            f'<span class="call">{html.escape(step["caller"])}</span>'
             f'</div>'
             f'<p class="summary">{html.escape(step["summary"])}</p>'
             f'<div class="file">{html.escape(file_rel)} {int(step["start"])}–{int(step["end"])}</div>'
-            f'<pre class="src"><code class="language-{code_lang}">{chunks_html}</code></pre>'
+            f'<pre class="src"><span class="lnums" aria-hidden="true">{lnums}</span>'
+            f'<code class="language-{code_lang}">{chunks_html}</code></pre>'
             f'</article>'
         )
+
+    libraries_html = render_summary_list(spec.get("libraries") or [], "role", empty_label, branch_ids)
+    algorithms_html = render_summary_list(spec.get("algorithms") or [], "summary", empty_label, branch_ids)
 
     doc = (
         f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n'
@@ -565,11 +666,20 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'<title>{title}</title>\n<style>\n{CSS}\n</style>\n</head>\n<body>\n'
         f'<header><div><h1>{title}</h1><p>{subtitle}</p></div>'
         f'<button id="toc-btn" type="button">{toc_label}</button></header>\n'
+        f'<nav class="tabs" role="tablist">'
+        f'<button class="tab active" id="btn-flow" type="button" role="tab" aria-selected="true" aria-controls="tab-flow">{tab_flow_label}</button>'
+        f'<button class="tab" id="btn-summary" type="button" role="tab" aria-selected="false" aria-controls="tab-summary">{tab_summary_label}</button>'
+        f'</nav>\n'
         f'<dialog id="toc"><h2>{toc_label}</h2>{toc_links}'
         f'<form method="dialog"><button type="submit">{close_label}</button></form></dialog>\n'
-        f'<div class="layout">'
+        f'<div class="layout" id="tab-flow" role="tabpanel" aria-labelledby="btn-flow">'
         f'<aside class="map" id="map"><ul class="ftree">{tree_html}</ul></aside>'
         f'<main>{"".join(main_parts)}</main></div>\n'
+        f'<section class="summary-panel" id="tab-summary" role="tabpanel" aria-labelledby="btn-summary" hidden>'
+        f'<div class="summary-grid">'
+        f'<section class="summary-card"><h2>{libraries_label}</h2>{libraries_html}</section>'
+        f'<section class="summary-card"><h2>{algorithms_label}</h2>{algorithms_html}</section>'
+        f'</div></section>\n'
         f'<div id="tip" hidden></div>\n'
         f'<script>\n{JS}\n</script>\n</body>\n</html>\n'
     )

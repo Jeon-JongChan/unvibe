@@ -26,6 +26,8 @@ Both skills are language- and framework-agnostic, and generate walkthrough prose
 
 - **Self-contained single HTML**: No CDN, no build step, no local server required—open directly in any browser.
 - **Sticky file tree & TOC**: Highlights the active step as you scroll and jumps cleanly across sections.
+- **Branch-step color distinction**: Colors step numbers, tree badges, and `→ N` links for conditional/alternate branches differently from the main flow.
+- **Libraries & Algorithms tab**: Includes a second tab summarizing the libraries and core algorithms used across the traced code, with clickable step references.
 - **Statement-level explanations**: Hover, click/tap, or use keyboard (`Enter`/`Space`, `Esc`) to inspect what each statement receives, produces, and why—plus whether it calls project code or a library.
 - **Double-click identifier highlight**: Double-click any variable or function name to highlight all occurrences within the same step.
 - **Fast deterministic renderer**: Includes a zero-dependency Python 3.9+ builder ([`unvibe/scripts/render.py`](unvibe/scripts/render.py)) that slices verbatim source lines, escapes HTML, and statically verifies citations, links, and IDs (falls back to direct HTML generation when Python is unavailable).

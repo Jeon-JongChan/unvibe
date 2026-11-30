@@ -47,9 +47,9 @@ Work one file at a time:
 
 Only for files whose moves remain applied after checking:
 
-- Locate every excerpt from modified files in the updated source (including unmoved functions whose line numbers shifted) and rewrite `.file` line ranges (`path/File.ext start–end`). Verify exact matches using the citation check in `unvibe/page.md` (remove `.step-link`, decode entities once, normalize line endings to LF, preserve indentation/spaces).
+- Locate every excerpt from modified files in the updated source (including unmoved functions whose line numbers shifted) and rewrite `.file` line ranges (`path/File.ext start–end`) and `.lnums` line numbers if present. Verify exact matches using the citation check in `unvibe/page.md` (remove `.step-link`, decode entities once, normalize line endings to LF, preserve indentation/spaces).
 - Keep step arrows and origin labels unchanged when the excerpt body is unchanged; a line-number change alone is no reason to retarget them.
-- If an excerpt is no longer contiguous, rebuild it from contiguous source without duplicating functions that already have their own step. When excerpt content changes, update its summary, tooltips, and arrows; if step numbers change, update the tree and internal links.
+- If an excerpt is no longer contiguous, rebuild it from contiguous source without duplicating functions that already have their own step. When excerpt content changes, update its summary, tooltips, and arrows; if step numbers change, update the tree, summary tab refs (`.step-ref`), and internal links.
 - Statically check citation matches, internal link targets, and duplicate IDs.
 
 ## Report
