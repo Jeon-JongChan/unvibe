@@ -365,7 +365,8 @@ pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
   background:#1c1917; color:#fafaf9; border:1px solid #44403c; border-radius:4px;
   box-shadow:0 8px 22px rgba(0,0,0,.28); pointer-events:none; }
 #peek .peek-item + .peek-item { margin-top:8px; padding-top:8px; border-top:1px solid #44403c; }
-#peek .peek-head { font-size:12px; font-weight:700; color:#fde047; margin:0 0 4px; }
+#peek .peek-head { font-size:12px; font-weight:700; color:#fde047; margin:0 0 2px; }
+#peek .peek-file { font:11px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:#a8a29e; margin:0 0 4px; overflow-wrap:anywhere; }
 #peek pre { margin:0; font:12px/1.45 ui-monospace,Consolas,"D2Coding",monospace; color:#e7e5e4; white-space:pre-wrap; overflow-wrap:anywhere; }
 #peek .peek-more { margin-top:6px; font-size:11px; color:#a8a29e; }
 pre.src { display:flex; align-items:flex-start; margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
@@ -573,9 +574,16 @@ function showPeek(data, clientX, clientY) {
     const head = document.createElement("div");
     head.className = "peek-head";
     head.textContent = it.head;
+    block.appendChild(head);
+    if (it.file) {
+      const file = document.createElement("div");
+      file.className = "peek-file";
+      file.textContent = it.file;
+      block.appendChild(file);
+    }
     const pre = document.createElement("pre");
     pre.textContent = it.code;
-    block.append(head, pre);
+    block.appendChild(pre);
     peek.appendChild(block);
   });
   if (data.extra > 0) {
@@ -605,6 +613,12 @@ function bindPeek(el, getData) {
   el.addEventListener("mouseleave", hidePeek);
   el.addEventListener("click", hidePeek);
 }
+function rowMeta(row) {
+  const ord = row.querySelector(".ord")?.textContent || "";
+  const brief = row.querySelector(".brief")?.textContent || "";
+  const file = row.querySelector(".file")?.textContent || "";
+  return { head: "#" + ord + " · " + brief, file };
+}
 const callersByTarget = new Map();
 document.querySelectorAll('pre.src a.step-link[href^="#n"]').forEach(a => {
   const tid = a.getAttribute("href").slice(1);
@@ -616,9 +630,7 @@ document.querySelectorAll('pre.src a.step-link[href^="#n"]').forEach(a => {
   if (entry.seen.has(ch)) return;
   entry.seen.add(ch);
   if (entry.items.length < 3) {
-    const ord = row.querySelector(".ord")?.textContent || "";
-    const brief = row.querySelector(".brief")?.textContent || "";
-    entry.items.push({ head: "#" + ord + " · " + brief, code: cleanCodeText(ch, 6) });
+    entry.items.push({ ...rowMeta(row), code: cleanCodeText(ch, 6) });
   } else {
     entry.extra += 1;
   }
@@ -633,12 +645,8 @@ document.querySelectorAll("article.row").forEach(row => {
 document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step-ref[href^="#n"]').forEach(a => {
   bindPeek(a, () => {
     const row = document.getElementById(a.getAttribute("href").slice(1));
-    if (!row) return null;
-    const ord = row.querySelector(".ord")?.textContent || "";
-    const brief = row.querySelector(".brief")?.textContent || "";
-    const file = row.querySelector(".file")?.textContent || "";
-    const code = row.querySelector("pre.src code");
-    return code ? { items: [{ head: "#" + ord + " · " + brief + (file ? " (" + file + ")" : ""), code: cleanCodeText(code, 8) }], extra: 0 } : null;
+    const code = row?.querySelector("pre.src code");
+    return code ? { items: [{ ...rowMeta(row), code: cleanCodeText(code, 8) }], extra: 0 } : null;
   });
 });
 const toc = document.getElementById("toc");
