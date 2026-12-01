@@ -334,11 +334,14 @@ h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); pad
 .row.branch .ord { color:#b45309; }
 .brief { margin:0; font-weight:700; font-size:15px; line-height:1.45; }
 .call { grid-column:1 / -1; justify-self:start; color:var(--sub); font:13px/1.45 ui-monospace,Consolas,"D2Coding",monospace; overflow-wrap:anywhere; }
-.call.has-callers { cursor:help; text-decoration:underline dotted #a8a29e; text-underline-offset:3px; }
+.call.has-callers { cursor:pointer; text-decoration:underline dotted #a8a29e; text-underline-offset:3px; }
+.call.has-callers:hover { color:#1d4ed8; }
+.call.has-callers:focus-visible { color:#1d4ed8; outline:2px solid #1d4ed8; outline-offset:2px; border-radius:2px; }
 .file { font:12px/1.4 ui-monospace,Consolas,"D2Coding",monospace; color:var(--sub); margin:8px 0 4px; }
 .summary { margin:2px 0 12px; font-size:14px; }
 .chunk { border-radius:2px; cursor:help; }
 .chunk.active, .chunk:focus-visible { background:rgba(250,204,21,.20); box-shadow:inset 0 0 0 1px rgba(250,204,21,.55); outline:none; }
+.chunk.jump-hit { background:rgba(56,189,248,.28); box-shadow:inset 0 0 0 1px rgba(56,189,248,.75); }
 pre.src a.step-link { color:#1c1917; background:#fde047; text-decoration:none; font-weight:700;
   font-size:11px; line-height:1.4; padding:0 4px; margin-left:4px; border-radius:2px; white-space:nowrap; }
 pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
@@ -369,6 +372,15 @@ pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
 #peek .peek-file { font:11px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:#a8a29e; margin:0 0 4px; overflow-wrap:anywhere; }
 #peek pre { margin:0; font:12px/1.45 ui-monospace,Consolas,"D2Coding",monospace; color:#e7e5e4; white-space:pre-wrap; overflow-wrap:anywhere; }
 #peek .peek-more { margin-top:6px; font-size:11px; color:#a8a29e; }
+#call-menu { position:fixed; z-index:32; max-width:460px; max-height:280px; overflow:auto; padding:4px;
+  background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:4px;
+  box-shadow:0 8px 22px rgba(0,0,0,.16); }
+#call-menu button { display:block; width:100%; text-align:left; background:transparent; border:0;
+  padding:6px 8px; cursor:pointer; font-family:inherit; border-radius:3px; }
+#call-menu button:hover, #call-menu button:focus-visible { background:#e8eef8; outline:none; }
+#call-menu .cm-head { display:block; font-size:13px; font-weight:700; color:var(--ink); }
+#call-menu .cm-file { display:block; font:11px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:var(--sub); overflow-wrap:anywhere; }
+#call-menu .cm-code { display:block; margin-top:2px; font:11.5px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:#44403c; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 pre.src { display:flex; align-items:flex-start; margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
   font:12.5px/20px ui-monospace,Consolas,"D2Coding",monospace; }
 pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; line-height:20px;
@@ -538,12 +550,14 @@ document.addEventListener("dblclick", e => {
 });
 document.addEventListener("click", e => {
   if (activeId && !e.target.closest(".tok-id")) clearIdHits();
+  if (callMenuAnchor && !e.target.closest("#call-menu")) closeCallMenu();
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (pinned) closePinned();
     if (activeId) clearIdHits();
     hidePeek();
+    if (callMenuAnchor) closeCallMenu(true);
   }
 });
 const peek = document.getElementById("peek");
@@ -566,7 +580,7 @@ function hidePeek() {
   peek.replaceChildren();
 }
 function showPeek(data, clientX, clientY) {
-  if (!data || !data.items.length) return;
+  if (callMenuAnchor || !data || !data.items.length) return;
   peek.replaceChildren();
   data.items.forEach(it => {
     const block = document.createElement("div");
@@ -613,6 +627,90 @@ function bindPeek(el, getData) {
   el.addEventListener("mouseleave", hidePeek);
   el.addEventListener("click", hidePeek);
 }
+const callMenu = document.getElementById("call-menu");
+let callMenuAnchor = null;
+let jumpTimer = 0;
+function closeCallMenu(restoreFocus) {
+  const prev = callMenuAnchor;
+  callMenuAnchor = null;
+  callMenu.hidden = true;
+  callMenu.replaceChildren();
+  if (restoreFocus && prev) prev.focus();
+}
+function jumpToChunk(ch) {
+  showTab("tab-flow");
+  ch.scrollIntoView({ behavior: "smooth", block: "center" });
+  ch.focus({ preventScroll: true });
+  hideTip();
+  document.querySelectorAll(".chunk.jump-hit").forEach(el => el.classList.remove("jump-hit"));
+  ch.classList.add("jump-hit");
+  clearTimeout(jumpTimer);
+  jumpTimer = setTimeout(() => ch.classList.remove("jump-hit"), 1400);
+}
+function callLineLabel(row, a, fallbackFile) {
+  const code = row.querySelector("pre.src code");
+  const startLine = parseInt(row.querySelector(".lnums")?.textContent || "", 10);
+  if (!code || Number.isNaN(startLine)) return fallbackFile;
+  const r = document.createRange();
+  r.setStart(code, 0);
+  r.setEndBefore(a);
+  const lineNum = startLine + (r.toString().match(/\n/g) || []).length;
+  const base = fallbackFile.replace(/\s+\d+–\d+$/, "");
+  return (base || fallbackFile) + ":" + lineNum;
+}
+function callLineText(ch, a) {
+  const r = document.createRange();
+  r.setStart(ch, 0);
+  r.setEndBefore(a);
+  const off = (r.toString().match(/\n/g) || []).length;
+  const clone = ch.cloneNode(true);
+  clone.querySelectorAll(".step-link").forEach(el => el.remove());
+  const lines = clone.textContent.replace(/\r\n?/g, "\n").split("\n");
+  return (lines[off] || "").trim() || cleanCodeText(ch, 1).split("\n")[0] || "";
+}
+callMenu.addEventListener("focusout", e => {
+  if (callMenuAnchor && e.relatedTarget && !callMenu.contains(e.relatedTarget) && e.relatedTarget !== callMenuAnchor) closeCallMenu();
+});
+function openCallMenu(anchor, all) {
+  if (callMenuAnchor === anchor) { closeCallMenu(); return; }
+  hidePeek();
+  callMenuAnchor = anchor;
+  callMenu.replaceChildren();
+  all.forEach(it => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const head = document.createElement("span");
+    head.className = "cm-head";
+    head.textContent = it.head;
+    btn.appendChild(head);
+    if (it.file) {
+      const file = document.createElement("span");
+      file.className = "cm-file";
+      file.textContent = it.file;
+      btn.appendChild(file);
+    }
+    const line = callLineText(it.ch, it.link);
+    if (line) {
+      const code = document.createElement("span");
+      code.className = "cm-code";
+      code.textContent = line;
+      btn.appendChild(code);
+    }
+    btn.addEventListener("click", () => jumpToChunk(it.ch));
+    callMenu.appendChild(btn);
+  });
+  callMenu.hidden = false;
+  callMenu.style.left = "0px";
+  callMenu.style.top = "0px";
+  const ar = anchor.getBoundingClientRect();
+  const mr = callMenu.getBoundingClientRect();
+  let x = ar.left, y = ar.bottom + 4;
+  if (x + mr.width > innerWidth - 8) x = Math.max(8, innerWidth - mr.width - 8);
+  if (y + mr.height > innerHeight - 8) y = Math.max(8, ar.top - mr.height - 4);
+  callMenu.style.left = x + "px";
+  callMenu.style.top = y + "px";
+  callMenu.querySelector("button")?.focus();
+}
 function rowMeta(row) {
   const ord = row.querySelector(".ord")?.textContent || "";
   const brief = row.querySelector(".brief")?.textContent || "";
@@ -626,11 +724,14 @@ document.querySelectorAll('pre.src a.step-link[href^="#n"]').forEach(a => {
   const ch = a.closest(".chunk");
   if (!row || !ch) return;
   let entry = callersByTarget.get(tid);
-  if (!entry) { entry = { items: [], seen: new Set(), extra: 0 }; callersByTarget.set(tid, entry); }
+  if (!entry) { entry = { items: [], all: [], seen: new Set(), extra: 0 }; callersByTarget.set(tid, entry); }
   if (entry.seen.has(ch)) return;
   entry.seen.add(ch);
+  const meta = rowMeta(row);
+  const file = callLineLabel(row, a, meta.file);
+  entry.all.push({ head: meta.head, file, ch, link: a });
   if (entry.items.length < 3) {
-    entry.items.push({ ...rowMeta(row), code: cleanCodeText(ch, 6) });
+    entry.items.push({ head: meta.head, file, code: cleanCodeText(ch, 6) });
   } else {
     entry.extra += 1;
   }
@@ -640,7 +741,18 @@ document.querySelectorAll("article.row").forEach(row => {
   const callEl = row.querySelector(".call");
   if (!callers || !callEl) return;
   callEl.classList.add("has-callers");
+  callEl.tabIndex = 0;
+  callEl.setAttribute("role", "button");
   bindPeek(callEl, () => callers);
+  const activateCall = e => {
+    e.stopPropagation();
+    if (callers.all.length === 1) jumpToChunk(callers.all[0].ch);
+    else openCallMenu(callEl, callers.all);
+  };
+  callEl.addEventListener("click", activateCall);
+  callEl.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activateCall(e); }
+  });
 });
 document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step-ref[href^="#n"]').forEach(a => {
   bindPeek(a, () => {
@@ -655,6 +767,7 @@ const tabs = [...document.querySelectorAll(".tabs .tab")];
 function showTab(panelId) {
   closePinned();
   hidePeek();
+  closeCallMenu();
   tabs.forEach(btn => {
     const active = btn.getAttribute("aria-controls") === panelId;
     btn.classList.toggle("active", active);
@@ -698,6 +811,7 @@ function pick() {
 let ticking = false;
 window.addEventListener("scroll", () => {
   hidePeek();
+  closeCallMenu();
   if (ticking) return;
   ticking = true;
   requestAnimationFrame(() => { pick(); ticking = false; });
@@ -800,6 +914,7 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'</div></section>\n'
         f'<div id="tip" hidden></div>\n'
         f'<div id="peek" hidden></div>\n'
+        f'<div id="call-menu" hidden></div>\n'
         f'<script>\n{JS}\n</script>\n</body>\n</html>\n'
     )
     return doc, expected_excerpts
