@@ -381,6 +381,21 @@ pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
 #call-menu .cm-head { display:block; font-size:13px; font-weight:700; color:var(--ink); }
 #call-menu .cm-file { display:block; font:11px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:var(--sub); overflow-wrap:anywhere; }
 #call-menu .cm-code { display:block; margin-top:2px; font:11.5px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:#44403c; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#def-pop { position:fixed; z-index:33; max-width:600px; max-height:380px; display:flex; flex-direction:column;
+  background:#1c1917; color:#fafaf9; border:1px solid #44403c; border-radius:4px;
+  box-shadow:0 10px 26px rgba(0,0,0,.35); }
+#def-pop[hidden] { display:none; }
+#def-pop .def-bar { display:flex; align-items:flex-start; justify-content:space-between; gap:10px;
+  padding:8px 10px; border-bottom:1px solid #44403c; }
+#def-pop .def-meta { min-width:0; }
+#def-pop .def-head { font-size:12px; font-weight:700; color:#fde047; }
+#def-pop .def-file { font:11px/1.35 ui-monospace,Consolas,"D2Coding",monospace; color:#a8a29e; overflow-wrap:anywhere; }
+#def-pop .def-jump { flex:none; border:0; border-radius:2px; padding:2px 7px; cursor:pointer;
+  background:#fde047; color:#1c1917; font:700 11px/1.5 ui-monospace,Consolas,"D2Coding",monospace; white-space:nowrap; }
+#def-pop .def-jump.branch { background:#fb923c; }
+#def-pop .def-jump:hover, #def-pop .def-jump:focus-visible { background:#1d4ed8; color:#fafaf9; outline:none; }
+#def-pop pre { margin:0; padding:8px 10px; overflow:auto; font:12px/1.45 ui-monospace,Consolas,"D2Coding",monospace;
+  color:#e7e5e4; white-space:pre-wrap; overflow-wrap:anywhere; }
 pre.src { display:flex; align-items:flex-start; margin:0; background:#1e1e1e; color:#d4d4d4; padding:12px 14px; overflow:auto;
   font:12.5px/20px ui-monospace,Consolas,"D2Coding",monospace; }
 pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; line-height:20px;
@@ -392,6 +407,9 @@ pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:tran
 .tok-n { color:#b5cea8; }
 .tok-a { color:#dcdcaa; }
 .tok-id { border-radius:2px; }
+.tok-id.fn-link { cursor:pointer; text-decoration:underline dotted rgba(253,224,71,.7); text-underline-offset:2px; }
+.tok-id.fn-link.branch { text-decoration-color:rgba(251,146,60,.8); }
+.tok-id.fn-link:hover, .tok-id.fn-link.def-open, .tok-id.fn-link:focus-visible { background:rgba(253,224,71,.16); outline:none; }
 .tok-id.id-hit { background:rgba(56,189,248,.32); box-shadow:0 0 0 1px rgba(56,189,248,.7); }
 dialog { border:1px solid var(--line); padding:16px 18px 18px; max-width:360px; }
 dialog h2 { margin:0 0 8px; border:0; padding:0; font-size:16px; }
@@ -463,6 +481,7 @@ function clearActive() {
   });
 }
 function showTip(ch, clientX, clientY) {
+  if (callMenuAnchor || defPopAnchor) return;
   tip.replaceChildren();
   tip.appendChild(document.createTextNode(ch.dataset.tip || ""));
   if (ch.dataset.src) {
@@ -497,9 +516,12 @@ function closePinned() {
   clearActive();
 }
 document.querySelectorAll("pre.src .chunk").forEach(ch => {
-  ch.addEventListener("mouseenter", e => { if (!pinned) showTip(ch, e.clientX, e.clientY); });
+  ch.addEventListener("mouseenter", e => {
+    if (e.target.closest(".step-link, .fn-link")) return;
+    if (!pinned) showTip(ch, e.clientX, e.clientY);
+  });
   ch.addEventListener("mousemove", e => {
-    if (e.target.closest(".step-link")) { hideTip(); return; }
+    if (e.target.closest(".step-link, .fn-link")) { hideTip(); return; }
     if (!pinned) showTip(ch, e.clientX, e.clientY);
   });
   ch.addEventListener("mouseleave", hideTip);
@@ -511,7 +533,7 @@ document.querySelectorAll("pre.src .chunk").forEach(ch => {
   });
   ch.addEventListener("blur", hideTip);
   ch.addEventListener("click", e => {
-    if (e.target.closest(".step-link")) return;
+    if (e.target.closest(".step-link, .fn-link")) return;
     if (e.detail > 1) { closePinned(); return; }
     e.preventDefault();
     if (pinned === ch) { closePinned(); return; }
@@ -519,7 +541,7 @@ document.querySelectorAll("pre.src .chunk").forEach(ch => {
     showTip(ch, e.clientX, e.clientY);
   });
   ch.addEventListener("keydown", e => {
-    if (e.target.closest(".step-link")) return;
+    if (e.target.closest(".step-link, .fn-link")) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (pinned === ch) { closePinned(); return; }
@@ -551,6 +573,7 @@ document.addEventListener("dblclick", e => {
 document.addEventListener("click", e => {
   if (activeId && !e.target.closest(".tok-id")) clearIdHits();
   if (callMenuAnchor && !e.target.closest("#call-menu")) closeCallMenu();
+  if (defPopAnchor && !e.target.closest("#def-pop") && !e.target.closest(".fn-link")) closeDefPop();
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
@@ -558,6 +581,7 @@ document.addEventListener("keydown", e => {
     if (activeId) clearIdHits();
     hidePeek();
     if (callMenuAnchor) closeCallMenu(true);
+    if (defPopAnchor) closeDefPop(true);
   }
 });
 const peek = document.getElementById("peek");
@@ -580,7 +604,7 @@ function hidePeek() {
   peek.replaceChildren();
 }
 function showPeek(data, clientX, clientY) {
-  if (callMenuAnchor || !data || !data.items.length) return;
+  if (callMenuAnchor || defPopAnchor || !data || !data.items.length) return;
   peek.replaceChildren();
   data.items.forEach(it => {
     const block = document.createElement("div");
@@ -635,7 +659,7 @@ function closeCallMenu(restoreFocus) {
   callMenuAnchor = null;
   callMenu.hidden = true;
   callMenu.replaceChildren();
-  if (restoreFocus && prev) prev.focus();
+  if (restoreFocus && prev) prev.focus({ preventScroll: true });
 }
 function jumpToChunk(ch) {
   showTab("tab-flow");
@@ -674,6 +698,7 @@ callMenu.addEventListener("focusout", e => {
 function openCallMenu(anchor, all) {
   if (callMenuAnchor === anchor) { closeCallMenu(); return; }
   hidePeek();
+  closeDefPop();
   callMenuAnchor = anchor;
   callMenu.replaceChildren();
   all.forEach(it => {
@@ -709,7 +734,7 @@ function openCallMenu(anchor, all) {
   if (y + mr.height > innerHeight - 8) y = Math.max(8, ar.top - mr.height - 4);
   callMenu.style.left = x + "px";
   callMenu.style.top = y + "px";
-  callMenu.querySelector("button")?.focus();
+  callMenu.querySelector("button")?.focus({ preventScroll: true });
 }
 function rowMeta(row) {
   const ord = row.querySelector(".ord")?.textContent || "";
@@ -754,12 +779,164 @@ document.querySelectorAll("article.row").forEach(row => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activateCall(e); }
   });
 });
-document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step-ref[href^="#n"]').forEach(a => {
-  bindPeek(a, () => {
-    const row = document.getElementById(a.getAttribute("href").slice(1));
-    const code = row?.querySelector("pre.src code");
-    return code ? { items: [{ ...rowMeta(row), code: cleanCodeText(code, 8) }], extra: 0 } : null;
+// Build hover peek payload for a target step row.
+function stepPeekData(tid) {
+  const row = document.getElementById(tid);
+  const code = row?.querySelector("pre.src code");
+  return code ? { items: [{ ...rowMeta(row), code: cleanCodeText(code, 8) }], extra: 0 } : null;
+}
+const defPop = document.getElementById("def-pop");
+let defPopAnchor = null;
+// Close the interactive definition popover and optionally restore focus.
+function closeDefPop(restoreFocus) {
+  const prev = defPopAnchor;
+  if (prev) prev.classList.remove("def-open");
+  defPopAnchor = null;
+  defPop.hidden = true;
+  defPop.replaceChildren();
+  if (restoreFocus && prev) prev.focus({ preventScroll: true });
+}
+// Scroll to a target step and briefly highlight its first chunk.
+function jumpToStep(tid) {
+  closeDefPop();
+  hidePeek();
+  closePinned();
+  showTab("tab-flow");
+  const row = document.getElementById(tid);
+  if (!row) return;
+  row.scrollIntoView({ behavior: "smooth", block: "start" });
+  const firstChunk = row.querySelector(".chunk");
+  if (firstChunk) {
+    firstChunk.focus({ preventScroll: true });
+    hideTip();
+    document.querySelectorAll(".chunk.jump-hit").forEach(el => el.classList.remove("jump-hit"));
+    firstChunk.classList.add("jump-hit");
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(() => firstChunk.classList.remove("jump-hit"), 1400);
+  }
+}
+defPop.addEventListener("focusout", e => {
+  if (defPopAnchor && e.relatedTarget && !defPop.contains(e.relatedTarget) && e.relatedTarget !== defPopAnchor) closeDefPop();
+});
+// Open a definition popover anchored to a clicked project-function identifier.
+function openDefPop(anchor, tid, isBranch) {
+  if (defPopAnchor === anchor) { closeDefPop(); return; }
+  const row = document.getElementById(tid);
+  const code = row?.querySelector("pre.src code");
+  if (!row || !code) return;
+  hidePeek();
+  closePinned();
+  closeCallMenu();
+  closeDefPop();
+  defPopAnchor = anchor;
+  anchor.classList.add("def-open");
+  defPop.replaceChildren();
+  const meta = rowMeta(row);
+  const bar = document.createElement("div");
+  bar.className = "def-bar";
+  const metaBox = document.createElement("div");
+  metaBox.className = "def-meta";
+  const head = document.createElement("div");
+  head.className = "def-head";
+  head.textContent = meta.head;
+  metaBox.appendChild(head);
+  if (meta.file) {
+    const file = document.createElement("div");
+    file.className = "def-file";
+    file.textContent = meta.file;
+    metaBox.appendChild(file);
+  }
+  bar.appendChild(metaBox);
+  const jump = document.createElement("button");
+  jump.type = "button";
+  jump.className = isBranch ? "def-jump branch" : "def-jump";
+  jump.textContent = "\u2192 " + (row.querySelector(".ord")?.textContent || tid.slice(1));
+  jump.addEventListener("click", () => jumpToStep(tid));
+  bar.appendChild(jump);
+  defPop.appendChild(bar);
+  const pre = document.createElement("pre");
+  pre.textContent = cleanCodeText(code, 40);
+  defPop.appendChild(pre);
+  defPop.hidden = false;
+  defPop.style.left = "0px";
+  defPop.style.top = "0px";
+  const ar = anchor.getBoundingClientRect();
+  const pr = defPop.getBoundingClientRect();
+  let x = ar.left, y = ar.bottom + 6;
+  if (x + pr.width > innerWidth - 8) x = Math.max(8, innerWidth - pr.width - 8);
+  if (y + pr.height > innerHeight - 8) y = Math.max(8, ar.top - pr.height - 6);
+  defPop.style.left = x + "px";
+  defPop.style.top = y + "px";
+  jump.focus({ preventScroll: true });
+}
+// Extract candidate bare identifier names from a file-tree function label.
+function fnCandidates(raw) {
+  const clean = (raw || "").trim().replace(/\([^)]*\)$/, "").replace(/<[^>]*>/g, "");
+  const parts = clean.split(/(?:\.|::|->|#|\s)+/).filter(Boolean);
+  const out = [];
+  if (parts.length) out.push(parts[parts.length - 1]);
+  if (parts.length >= 2 && /^(?:__init__|constructor|new)$/i.test(parts[parts.length - 1])) {
+    out.push(parts[parts.length - 2]);
+  }
+  return out;
+}
+// Find the closest unbound .tok-id before a .step-link matching the target function name.
+function findCallToken(ch, a, candidates) {
+  const toks = [...ch.querySelectorAll(".tok-id")].filter(
+    t => !t.dataset.target && (t.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING)
+  );
+  if (candidates.length) {
+    const want = new Set(candidates);
+    for (let i = toks.length - 1; i >= 0; i--) {
+      if (want.has(toks[i].dataset.id)) return toks[i];
+    }
+  }
+  const prev = a.previousSibling;
+  if (prev && prev.nodeType === 1) {
+    const last = prev.lastElementChild;
+    if (last && last.classList.contains("tok-id") && !last.dataset.target) {
+      const tail = prev.textContent.slice(prev.textContent.lastIndexOf(last.textContent) + last.textContent.length);
+      if (/^(?:\s*\(\s*\))?\s*$/.test(tail)) return last;
+    }
+  }
+  return null;
+}
+const fnByStepId = new Map();
+document.querySelectorAll('.ftree a[href^="#n"]').forEach(a => {
+  const tid = a.getAttribute("href").slice(1);
+  const label = a.parentElement?.firstChild?.textContent || "";
+  if (tid && label && !fnByStepId.has(tid)) fnByStepId.set(tid, label);
+});
+document.querySelectorAll('pre.src a.step-link[href^="#n"]').forEach(a => {
+  const tid = a.getAttribute("href").slice(1);
+  const ch = a.closest(".chunk");
+  if (!ch || !document.getElementById(tid)) return;
+  const tok = findCallToken(ch, a, fnCandidates(fnByStepId.get(tid)));
+  if (!tok) return;
+  const isBranch = a.classList.contains("branch");
+  tok.classList.add("fn-link");
+  if (isBranch) tok.classList.add("branch");
+  tok.dataset.target = tid;
+  tok.tabIndex = 0;
+  tok.setAttribute("role", "button");
+  bindPeek(tok, () => stepPeekData(tid));
+  tok.addEventListener("click", e => {
+    e.stopPropagation();
+    if (e.detail > 1) { closeDefPop(); return; }
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) { jumpToStep(tid); return; }
+    openDefPop(tok, tid, isBranch);
   });
+  tok.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      openDefPop(tok, tid, isBranch);
+    }
+  });
+});
+document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step-ref[href^="#n"]').forEach(a => {
+  bindPeek(a, () => stepPeekData(a.getAttribute("href").slice(1)));
 });
 const toc = document.getElementById("toc");
 document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
@@ -768,6 +945,7 @@ function showTab(panelId) {
   closePinned();
   hidePeek();
   closeCallMenu();
+  closeDefPop();
   tabs.forEach(btn => {
     const active = btn.getAttribute("aria-controls") === panelId;
     btn.classList.toggle("active", active);
@@ -812,6 +990,7 @@ let ticking = false;
 window.addEventListener("scroll", () => {
   hidePeek();
   closeCallMenu();
+  closeDefPop();
   if (ticking) return;
   ticking = true;
   requestAnimationFrame(() => { pick(); ticking = false; });
@@ -915,6 +1094,7 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'<div id="tip" hidden></div>\n'
         f'<div id="peek" hidden></div>\n'
         f'<div id="call-menu" hidden></div>\n'
+        f'<div id="def-pop" hidden></div>\n'
         f'<script>\n{JS}\n</script>\n</body>\n</html>\n'
     )
     return doc, expected_excerpts
