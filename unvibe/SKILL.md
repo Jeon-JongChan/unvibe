@@ -38,7 +38,7 @@ Each step records: number, file, function, caller, target step numbers, and whet
 
 While tracing, also collect two concise summary lists for the second tab:
 - **Libraries**: third-party and notable standard-library modules/packages actually used in the traced code, with each library's role and the step numbers where it is used (leave `[]` if none).
-- **Algorithms**: only non-trivial algorithms or data structures clearly implemented in the traced code (do not invent entries for plain CRUD or ordinary loops), with a concise summary and the step numbers where they appear; leave `[]` if none.
+- **Algorithms**: only non-trivial algorithms or data structures clearly implemented in the traced code (do not invent entries for plain CRUD or ordinary loops), with a plain explanation of what it is and how it works (`summary`), why it is used in this code (`why`), and the step numbers where it appears; leave `[]` if none.
 
 ## 3. Write
 
@@ -50,7 +50,7 @@ While tracing, also collect two concise summary lists for the second tab:
     "sections": [{"id": "p1", "title": "..."}],
     "unconnected": ["path/File.ext"],
     "libraries": [{"name": "...", "role": "...", "steps": [1]}],
-    "algorithms": [{"name": "...", "summary": "...", "steps": [2]}],
+    "algorithms": [{"name": "...", "summary": "...", "why": "...", "steps": [2]}],
     "steps": [{"id": 1, "section": "p1", "branch": false, "file": "path/File.ext", "function": "fn", "start": 10, "end": 25, "language": "py", "caller": "path/Caller.ext · main", "brief": "...", "summary": "...", "chunks": [{"start": 10, "end": 12, "tip": "...", "src": "...", "links": [{"after": "fn()", "target": 2, "branch": false}]}]}]
   }
   ```

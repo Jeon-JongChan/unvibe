@@ -20,7 +20,10 @@ Explain the statement's input, output, and reason in one or two concise sentence
 
 ## Summary tab (`libraries` / `algorithms`)
 
-Describe each library's role or each algorithm's core behavior in one or two direct sentences grounded in the traced code.
+- **`libraries`**: describe each library's role in the traced code in one or two direct sentences.
+- **`algorithms`**: write two concise parts grounded in the traced code so a reader unfamiliar with the algorithm name still understands both the concept and the design choice:
+  - `summary`: explain what the algorithm or data structure is and how it works in plain terms (never just restate its name).
+  - `why`: explain why it is used here—the problem, constraint, or trade-off in the traced code that makes it fit.
 
 ## Vocabulary
 

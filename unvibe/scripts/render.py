@@ -261,6 +261,8 @@ def render_summary_list(
     for item in items:
         name = html.escape(str(item["name"]))
         desc = html.escape(str(item.get(desc_key) or ""))
+        why_raw = str(item.get("why") or "").strip()
+        why_html = f'<p class="summary-why">{html.escape(why_raw)}</p>' if why_raw else ""
         step_ids = [int(s) for s in (item.get("steps") or [])]
         refs_html = ""
         if step_ids:
@@ -272,7 +274,7 @@ def render_summary_list(
         rows.append(
             f'<li class="summary-item">'
             f'<div class="summary-head"><strong>{name}</strong>{refs_html}</div>'
-            f'<p>{desc}</p></li>'
+            f'<p>{desc}</p>{why_html}</li>'
         )
     return f'<ul class="summary-list">{"".join(rows)}</ul>'
 
@@ -355,6 +357,7 @@ pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
 .summary-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; margin:0 0 4px; }
 .summary-head strong { font:700 14px/1.4 ui-monospace,Consolas,"D2Coding",monospace; }
 .summary-item p, .summary-empty { margin:0; font-size:14px; color:var(--sub); }
+.summary-item p.summary-why { margin-top:6px; padding-left:8px; border-left:2px solid #d6d3d1; color:var(--ink); }
 .step-refs { display:inline-flex; gap:4px; flex-wrap:wrap; }
 .step-ref { display:inline-block; min-width:1.5em; padding:0 5px; background:#1c1917; color:#fafaf9;
   text-decoration:none; text-align:center; font:12px/1.45 ui-monospace,Consolas,"D2Coding",monospace; }

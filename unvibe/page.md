@@ -52,7 +52,8 @@ Replace `path/File.ext` and `language-*` with the real project-relative path and
       <ul class="summary-list">
         <li class="summary-item">
           <div class="summary-head"><strong>Algorithm name</strong><span class="step-refs"><a class="step-ref branch" href="#n2">2</a></span></div>
-          <p>Short algorithm summary.</p>
+          <p>Plain explanation of what the algorithm is and how it works.</p>
+          <p class="summary-why">Why this algorithm is used in the traced code.</p>
         </li>
       </ul>
     </section>
@@ -121,7 +122,7 @@ Use a sans-serif font covering the page language for prose and monospace for cod
 
 Mark steps belonging to an alternate, error, or fallback path off the main/happy path with `.branch`: add `branch` to `article.row`, its `.ftree a` anchor, `.step-ref` badges, and any `.step-link` pointing to that step (or calling a shared step from an alternate/error branch). Default branch colors: `.row.branch .ord` `#b45309`, `.ftree a.branch` and `.step-ref.branch` background `#b45309` with `#fafaf9` text (still `#1d4ed8` on hover or `.here`), and `pre.src a.step-link.branch` background `#fb923c` with `#1c1917` text.
 
-Render `<nav class="tabs" role="tablist">` directly under `header` with two tabs: Flow (`#btn-flow` → `#tab-flow`) and Libraries & Algorithms (`#btn-summary` → `#tab-summary`, initially `hidden`). Ensure `.layout[hidden], .summary-panel[hidden] { display:none; }` so `display:flex` does not override `hidden`. Switching tabs updates `.active`, `aria-selected`, and `hidden`, closes any pinned tooltip, and re-runs the active-step scroll sync when returning to `#tab-flow`. Clicking any `#toc a` closes `#toc` and switches back to `#tab-flow`; clicking any `.step-ref` also switches back to `#tab-flow` before jumping to the target anchor. When either summary list is empty, render `<p class="summary-empty">` in the page language.
+Render `<nav class="tabs" role="tablist">` directly under `header` with two tabs: Flow (`#btn-flow` → `#tab-flow`) and Libraries & Algorithms (`#btn-summary` → `#tab-summary`, initially `hidden`). Ensure `.layout[hidden], .summary-panel[hidden] { display:none; }` so `display:flex` does not override `hidden`. Switching tabs updates `.active`, `aria-selected`, and `hidden`, closes any pinned tooltip, and re-runs the active-step scroll sync when returning to `#tab-flow`. Clicking any `#toc a` closes `#toc` and switches back to `#tab-flow`; clicking any `.step-ref` also switches back to `#tab-flow` before jumping to the target anchor. For each algorithm entry, render what it is (`p`) and why it is used in the traced code (`p.summary-why`, when provided). When either summary list is empty, render `<p class="summary-empty">` in the page language.
 
 ## Citation check
 
