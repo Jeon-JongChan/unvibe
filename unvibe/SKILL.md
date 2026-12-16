@@ -46,7 +46,7 @@ While tracing, also collect two concise summary lists for the second tab:
   ```json
   {
     "lang": "en", "title": "...", "subtitle": "...",
-    "labels": {"toc": "...", "close": "...", "tabFlow": "...", "tabSummary": "...", "libraries": "...", "algorithms": "...", "empty": "..."},
+    "labels": {"toc": "...", "close": "...", "tabFlow": "...", "tabSummary": "...", "libraries": "...", "algorithms": "...", "empty": "...", "flowNotes": "..."},
     "sections": [{"id": "p1", "title": "..."}],
     "unconnected": ["path/File.ext"],
     "libraries": [{"name": "...", "role": "...", "steps": [1]}],
@@ -57,6 +57,7 @@ While tracing, also collect two concise summary lists for the second tab:
   Localize all `labels` in the page language; omit optional keys (`section`, `branch`, `unconnected`, `steps` on summary items, `src`, `links`) when unused. Chunk `start`/`end` are 1-based file line numbers, `caller` is `"path/File.ext · function"` (or entry launcher/unresolved), `src` names project code or library, and `links[].after` is the substring immediately after which `→ N` is inserted.
 - **Fallback (no Python 3.9+, or non-UTF-8 source rejected by `render.py`)**: read [page.md](page.md) and [tone.md](tone.md) in this skill's directory and write the single HTML file directly (default `.docs/YYYY-MM-DD-HHMM-<entry>-flow.html` using current local time, `all` for `all` scope, sanitized `<entry>` in `[A-Za-z0-9_-]`, fallback `entry`, and `-2`/`-3` suffixes on collision).
 - Single file, no CDN, no external assets. Write prose in the user's language using concise, formal style.
+- Include the top-level Flow notes toggle: when enabled, show all explanations for the selected flow step to the code's right, with non-overlapping cards and arrows back to their source chunks; follow [page.md](page.md#flow-notes-option) for both rendering paths.
 
 ## 4. Final check
 

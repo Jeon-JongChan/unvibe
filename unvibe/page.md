@@ -9,7 +9,10 @@ Replace `path/File.ext` and `language-*` with the real project-relative path and
 ```html
 <header>
   <div><h1>Title</h1><p>Timestamp. Numbers link the file tree and code steps.</p></div>
-  <button id="toc-btn" type="button">Contents</button>
+  <div class="header-actions">
+    <button id="notes-btn" type="button" aria-pressed="false">Flow notes</button>
+    <button id="toc-btn" type="button">Contents</button>
+  </div>
 </header>
 <nav class="tabs" role="tablist">
   <button class="tab active" id="btn-flow" type="button" role="tab" aria-selected="true" aria-controls="tab-flow">Flow</button>
@@ -32,7 +35,7 @@ Replace `path/File.ext` and `language-*` with the real project-relative path and
       </div>
       <p class="summary">…</p>
       <div class="file">path/File.ext 61–83</div>
-      <pre class="src"><span class="lnums" aria-hidden="true">61&#10;…&#10;83</span><code class="language-text"><span class="chunk" tabindex="0" data-src="…" data-tip="…">…</span></code></pre>
+      <div class="code-frame"><div class="code-diagram"><pre class="src"><span class="lnums" aria-hidden="true">61&#10;…&#10;83</span><code class="language-text"><span class="chunk" tabindex="0" data-src="…" data-tip="…">…</span></code></pre></div></div>
     </article>
   </main>
 </div>
@@ -78,6 +81,7 @@ Every `article` follows this exact order: `.meta` (`.ord`, `.brief`, `.call`), `
 - `.call`: caller as `path/File.ext · function`. For entry steps, name what launches the entry (script, route, command) or mark it unresolved.
 - `.file`: `path/File.ext start–end` using an en dash. The range is inclusive, matches the excerpt, and uses a project-relative path that uniquely identifies the file.
 - `pre.src .lnums`: render small muted source line numbers (`start` through `end`, one per line, `aria-hidden="true"`, `user-select: none`) in a left gutter inside `pre.src` right before `code`, using the same fixed line-height as `code` so rows stay aligned without altering `code`'s text content for citation checks.
+- Wrap the `pre.src` of each pair in `.code-frame > .code-diagram` as in the skeleton; this wrapper hosts optional flow notes without changing article order or code text.
 
 ## Chunks
 
@@ -94,6 +98,16 @@ Wrap each logical statement in `<span class="chunk" tabindex="0" data-src="…" 
 Write `data-tip` prose following [tone.md](tone.md). Put origin metadata in `data-src`, not in code text: state whether the callee is project code or a library (with library name) in the page language, and omit `data-src` when a statement makes no call. Render `data-tip` and `data-src` with `textContent`, not `innerHTML` (style `#tip .tip-src` in `#a8a29e` by default).
 
 Support opening explanations via hover, click/tap, and keyboard (`tabindex="0"`, `aria-describedby`, `Enter`/`Space` to toggle, `Escape` to close). Clicking or activating `.step-link` must navigate only without toggling the tip. Highlight only the active chunk while its tip is open, and clear the highlight when hover, focus, or pinned selection ends. Optionally (built into `render.py`), render a lightweight hover preview (`#peek`, rendered via `textContent`) showing calling `.chunk` snippets with their file path when hovering `.call` and the target step's title, file path, and first 8 code lines when hovering `.step-link`, `.ftree a`, `.step-ref`, or a linked project-function identifier (`.tok-id.fn-link`), let clicking `.call` scroll directly to its calling `.chunk` (or open `#call-menu` to pick when multiple callers exist), and let clicking a `.tok-id.fn-link` open an interactive definition popover (`#def-pop`, rendered via `textContent`) with a jump button to `#nN` (or `Ctrl`/`Cmd`-click to jump directly) without toggling the chunk tip or interfering with double-click identifier highlighting.
+
+## Flow notes option
+
+Place `#notes-btn` beside Contents in `.header-actions`; localize its label with `labels.flowNotes` (default `Flow notes`). It starts off with `aria-pressed="false"`; mouse and keyboard activation toggle it and update `aria-pressed` (default active background `#fde047`). Keep option state, note mounting/removal, and geometry updates under one owner.
+
+When enabled, show every chunk's explanation and optional origin in the selected flow article without hovering. Select the article using the active-tree reading line, or pointer/keyboard focus within an article. Mount only that article's notes. Wrap each `pre.src` in `.code-frame > .code-diagram`. Add `.with-notes` to the selected diagram and append an `aside.flow-notes` containing `.flow-note` cards and an `svg.note-wires[aria-hidden="true"]`, outside `code`. Give cards unique IDs and associate chunks via `aria-describedby`; use `textContent` for both explanation and origin (`.note-src`). Suppress the floating chunk tooltip and pinning in that diagram; retain normal tooltips elsewhere and after disabling the option. Clean up associations and notes when the selection changes, the option is disabled, or the summary tab opens; rebuild on returning to Flow.
+
+Use a two-column grid (`minmax(280px,1fr) 300px`, `48px` gutter, `660px` minimum width), with `.code-frame { overflow:auto; }` for narrow screens. Keep code independently horizontally scrollable and preserve its text and line-number alignment. Notes wrap long text, preserve explicit newlines, and remain on the code's right. Position each card at its chunk's first nonblank source character, moving it down as needed to leave `10px` between cards; grow the notes column to contain all cards without clipping or overlap. Draw SVG connectors from each card through the gutter to that source character, with arrowheads pointing at code. Skip `.step-link` text when finding the source anchor; clamp horizontally scrolled anchors to the code viewport edge. Recompute geometry after article changes, code scrolling, resizing, and font loading. Mark connectors decorative and keep existing call navigation, definition popovers, and identifier highlighting operational.
+
+Below `900px`, set `main { width:100%; }` so the diagram scrolls within its frame rather than widening the page. Keep a visible keyboard-focused article selected during layout-triggered scrolling; otherwise use the active-tree reading line. Give connectors separate lanes within the gutter to keep displaced cards traceable.
 
 ## Highlight and syntax color
 

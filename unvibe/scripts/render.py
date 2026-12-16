@@ -310,7 +310,10 @@ body { margin:0; background:var(--bg); color:var(--ink);
 header { background:#1c1917; color:#fafaf9; padding:18px 22px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
 header h1 { margin:0; font-size:20px; }
 header p { margin:4px 0 0; color:#d6d3d1; font-size:13px; }
-#toc-btn { background:#fafaf9; color:#1c1917; border:0; padding:8px 14px; font-family:inherit; font-size:14px; line-height:1; cursor:pointer; }
+.header-actions { display:flex; flex-wrap:wrap; gap:8px; }
+#toc-btn, #notes-btn { background:#fafaf9; color:#1c1917; border:0; padding:8px 14px; font-family:inherit; font-size:14px; line-height:1.3; cursor:pointer; }
+#notes-btn[aria-pressed="true"] { background:#fde047; }
+#notes-btn:focus-visible { outline:2px solid #fde047; outline-offset:3px; }
 .tabs { display:flex; gap:4px; background:#292524; padding:0 22px; border-top:1px solid #44403c; }
 .tab { background:transparent; color:#d6d3d1; border:0; border-bottom:2px solid transparent; padding:10px 14px;
   font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
@@ -404,6 +407,17 @@ pre.src { display:flex; align-items:flex-start; margin:0; background:#1e1e1e; co
 pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; line-height:20px;
   padding-right:12px; margin-right:12px; border-right:1px solid #333; user-select:none; }
 pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:transparent; }
+.code-frame { overflow:auto; }
+.code-diagram { position:relative; }
+.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) 300px; gap:48px; min-width:660px; align-items:start; }
+.code-diagram.with-notes pre.src { min-width:0; }
+.flow-notes { position:relative; min-width:0; }
+.flow-note { position:absolute; left:0; right:0; z-index:2; padding:8px 10px; border:1px solid #a8a29e;
+  background:#fffbeb; color:var(--ink); font:13px/1.6 system-ui,sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
+.flow-note .note-src { display:block; margin-top:6px; color:var(--sub); font-size:12px; }
+.note-wires { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; overflow:visible; }
+.note-wires path { fill:none; stroke:#b45309; stroke-width:1.5; }
+.note-wires marker path { fill:#b45309; stroke:none; }
 .tok-c { color:#6a9955; }
 .tok-s { color:#ce9178; }
 .tok-k { color:#569cd6; }
@@ -422,6 +436,7 @@ dialog form { margin:10px 0 0; }
 dialog button { font-family:inherit; font-size:14px; line-height:1; padding:6px 12px; cursor:pointer; }
 @media (max-width:900px) {
   .layout { flex-direction:column; }
+  main { width:100%; }
   .map { position:sticky; top:0; width:auto; max-height:38vh; z-index:2; }
 }"""
 
@@ -477,14 +492,16 @@ document.querySelectorAll("pre.src code").forEach(code => {
 });
 const tip = document.getElementById("tip");
 let pinned = null;
+// Clear transient highlighting while retaining persistent note associations.
 function clearActive() {
   document.querySelectorAll(".chunk.active").forEach(el => {
     el.classList.remove("active");
-    el.removeAttribute("aria-describedby");
+    if (!el.closest(".with-notes")) el.removeAttribute("aria-describedby");
   });
 }
+// Show a floating explanation only when no persistent note or interactive popup owns it.
 function showTip(ch, clientX, clientY) {
-  if (callMenuAnchor || defPopAnchor) return;
+  if (callMenuAnchor || defPopAnchor || ch.closest(".with-notes")) return;
   tip.replaceChildren();
   tip.appendChild(document.createTextNode(ch.dataset.tip || ""));
   if (ch.dataset.src) {
@@ -537,6 +554,7 @@ document.querySelectorAll("pre.src .chunk").forEach(ch => {
   ch.addEventListener("blur", hideTip);
   ch.addEventListener("click", e => {
     if (e.target.closest(".step-link, .fn-link")) return;
+    if (ch.closest(".with-notes")) return;
     if (e.detail > 1) { closePinned(); return; }
     e.preventDefault();
     if (pinned === ch) { closePinned(); return; }
@@ -545,6 +563,7 @@ document.querySelectorAll("pre.src .chunk").forEach(ch => {
   });
   ch.addEventListener("keydown", e => {
     if (e.target.closest(".step-link, .fn-link")) return;
+    if (ch.closest(".with-notes")) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (pinned === ch) { closePinned(); return; }
@@ -942,8 +961,122 @@ document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step
   bindPeek(a, () => stepPeekData(a.getAttribute("href").slice(1)));
 });
 const toc = document.getElementById("toc");
+// Own the option, mounted notes, and layout lifecycle for the selected flow step.
+const flowNotes = {
+  enabled: false,
+  row: null,
+  frame: 0,
+  observer: null,
+  // Coalesce scrolling, resizing, and font changes into one geometry update.
+  schedule() {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => { this.frame = 0; this.layout(); });
+  },
+  // Preserve source text and build explanations outside code for citation safety.
+  sync(row = this.row) {
+    if (row === this.row && !!row?.querySelector(".with-notes") === this.enabled) {
+      this.schedule();
+      return;
+    }
+    this.observer?.disconnect();
+    if (this.row) {
+      this.row.querySelectorAll(".chunk").forEach(ch => ch.removeAttribute("aria-describedby"));
+      this.row.querySelector(".flow-notes")?.remove();
+      this.row.querySelector(".note-wires")?.remove();
+      this.row.querySelector(".code-diagram")?.classList.remove("with-notes");
+    }
+    this.row = row;
+    if (!this.enabled || !row || document.getElementById("tab-flow").hidden) return;
+    closePinned();
+    const diagram = row.querySelector(".code-diagram");
+    const notes = document.createElement("aside");
+    notes.className = "flow-notes";
+    row.querySelectorAll("pre.src .chunk").forEach((ch, i) => {
+      const note = document.createElement("div");
+      note.className = "flow-note";
+      note.id = row.id + "-note-" + i;
+      note.textContent = ch.dataset.tip || "";
+      if (ch.dataset.src) {
+        const src = document.createElement("span");
+        src.className = "note-src";
+        src.textContent = ch.dataset.src;
+        note.appendChild(src);
+      }
+      ch.setAttribute("aria-describedby", note.id);
+      notes.appendChild(note);
+    });
+    diagram.classList.add("with-notes");
+    diagram.appendChild(notes);
+    const wires = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    wires.classList.add("note-wires");
+    wires.setAttribute("aria-hidden", "true");
+    diagram.appendChild(wires);
+    if (typeof ResizeObserver !== "undefined") {
+      this.observer = new ResizeObserver(() => this.schedule());
+      this.observer.observe(diagram);
+    }
+    this.schedule();
+  },
+  // Anchor to the first nonblank source character and stack tall notes without overlap.
+  layout() {
+    const diagram = this.row?.querySelector(".with-notes");
+    if (!diagram || document.getElementById("tab-flow").hidden) return;
+    const box = diagram.getBoundingClientRect();
+    const pre = diagram.querySelector("pre.src").getBoundingClientRect();
+    const notes = diagram.querySelector(".flow-notes");
+    const nx = notes.getBoundingClientRect().left - box.left;
+    const wires = diagram.querySelector(".note-wires");
+    const markerId = this.row.id + "-note-arrow";
+    // Only fixed markup enters innerHTML; all explanation text uses textContent.
+    wires.innerHTML = '<defs><marker id="' + markerId + '" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>';
+    let bottom = 0;
+    this.row.querySelectorAll("pre.src .chunk").forEach((ch, i) => {
+      const walker = document.createTreeWalker(ch, NodeFilter.SHOW_TEXT);
+      let text, anchor = ch.getBoundingClientRect();
+      while ((text = walker.nextNode())) {
+        if (text.parentElement.closest(".step-link")) continue;
+        const offset = text.textContent.search(/\S/);
+        if (offset < 0) continue;
+        const range = document.createRange();
+        range.setStart(text, offset);
+        range.setEnd(text, offset + 1);
+        anchor = range.getBoundingClientRect();
+        break;
+      }
+      const sy = anchor.top + anchor.height / 2 - box.top;
+      const sx = Math.max(pre.left + 4, Math.min(anchor.right + 3, pre.right - 4)) - box.left;
+      const note = notes.children[i];
+      const top = Math.max(0, sy - 14, bottom);
+      note.style.top = top + "px";
+      const height = note.getBoundingClientRect().height;
+      bottom = top + height + 10;
+      const ny = top + Math.min(height / 2, 24);
+      const path = document.createElementNS(wires.namespaceURI, "path");
+      // Route through the gutter so displaced notes still point back to their source.
+      const lane = nx - 12 - 24 * (i + 1) / (notes.children.length + 1);
+      path.setAttribute("d", `M${nx},${ny} H${lane} V${sy} H${sx}`);
+      path.setAttribute("marker-end", "url(#" + markerId + ")");
+      wires.appendChild(path);
+    });
+    notes.style.height = Math.max(0, bottom - 10) + "px";
+  },
+  // Keep the accessible button state and the mounted diagram in one write path.
+  toggle() {
+    this.enabled = !this.enabled;
+    document.getElementById("notes-btn").setAttribute("aria-pressed", String(this.enabled));
+    this.sync(this.row || document.getElementById(current));
+  }
+};
+document.getElementById("notes-btn").addEventListener("click", () => flowNotes.toggle());
+document.querySelectorAll("article.row").forEach(row => {
+  row.addEventListener("pointerdown", () => mark(row.id));
+  row.addEventListener("focusin", () => mark(row.id));
+  row.querySelector("pre.src").addEventListener("scroll", () => flowNotes.schedule(), { passive: true });
+});
+document.fonts?.ready.then(() => flowNotes.schedule());
 document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
 const tabs = [...document.querySelectorAll(".tabs .tab")];
+// Switch panels and synchronize transient popups and persistent flow notes.
 function showTab(panelId) {
   closePinned();
   hidePeek();
@@ -957,6 +1090,7 @@ function showTab(panelId) {
     if (panel) panel.hidden = !active;
   });
   if (panelId === "tab-flow") pick();
+  else flowNotes.sync(null);
 }
 tabs.forEach(btn => btn.addEventListener("click", () => showTab(btn.getAttribute("aria-controls"))));
 document.querySelectorAll("#toc a").forEach(a => a.addEventListener("click", () => {
@@ -971,8 +1105,11 @@ document.querySelectorAll(".ftree a").forEach(a => {
   byId.get(id).push(a);
 });
 let current = "";
+// Share the selected article between the file tree and the flow-note owner.
 function mark(id) {
-  if (!id || id === current) return;
+  if (!id) return;
+  flowNotes.sync(document.getElementById(id));
+  if (id === current) return;
   current = id;
   document.querySelectorAll(".ftree a.here, .ftree li.here").forEach(el => el.classList.remove("here"));
   const map = document.getElementById("map");
@@ -983,10 +1120,17 @@ function mark(id) {
     map.scrollTo({ top: Math.max(0, top) });
   });
 }
+// Select the reading-line article while preserving a visible keyboard target.
 function pick() {
   const articles = document.querySelectorAll("article.row");
   let best = articles[0];
   articles.forEach(el => { if (el.getBoundingClientRect().top <= 150) best = el; });
+  // Keep a visible keyboard target selected while note expansion triggers scrolling.
+  const focused = document.activeElement.closest("article.row");
+  if (flowNotes.enabled && focused) {
+    const rect = document.activeElement.getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < innerHeight) best = focused;
+  }
   if (best) mark(best.id);
 }
 let ticking = false;
@@ -1015,6 +1159,7 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
     libraries_label = html.escape(labels.get("libraries", "Libraries"))
     algorithms_label = html.escape(labels.get("algorithms", "Algorithms"))
     empty_label = html.escape(labels.get("empty", "None"))
+    notes_label = html.escape(labels.get("flowNotes", "Flow notes"))
 
     sections = spec.get("sections") or []
     section_titles = {s["id"]: s["title"] for s in sections}
@@ -1066,8 +1211,9 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
             f'</div>'
             f'<p class="summary">{html.escape(step["summary"])}</p>'
             f'<div class="file">{html.escape(file_rel)} {int(step["start"])}–{int(step["end"])}</div>'
+            f'<div class="code-frame"><div class="code-diagram">'
             f'<pre class="src"><span class="lnums" aria-hidden="true">{lnums}</span>'
-            f'<code class="language-{code_lang}">{chunks_html}</code></pre>'
+            f'<code class="language-{code_lang}">{chunks_html}</code></pre></div></div>'
             f'</article>'
         )
 
@@ -1079,7 +1225,8 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<title>{title}</title>\n<style>\n{CSS}\n</style>\n</head>\n<body>\n'
         f'<header><div><h1>{title}</h1><p>{subtitle}</p></div>'
-        f'<button id="toc-btn" type="button">{toc_label}</button></header>\n'
+        f'<div class="header-actions"><button id="notes-btn" type="button" aria-pressed="false">{notes_label}</button>'
+        f'<button id="toc-btn" type="button">{toc_label}</button></div></header>\n'
         f'<nav class="tabs" role="tablist">'
         f'<button class="tab active" id="btn-flow" type="button" role="tab" aria-selected="true" aria-controls="tab-flow">{tab_flow_label}</button>'
         f'<button class="tab" id="btn-summary" type="button" role="tab" aria-selected="false" aria-controls="tab-summary">{tab_summary_label}</button>'
