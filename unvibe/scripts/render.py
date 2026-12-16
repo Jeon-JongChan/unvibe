@@ -409,7 +409,7 @@ pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; lin
 pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:transparent; }
 .code-frame { overflow:auto; }
 .code-diagram { position:relative; }
-.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) 300px; gap:48px; min-width:660px; align-items:start; }
+.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) 300px; gap:48px; min-width:660px; align-items:center; }
 .code-diagram.with-notes pre.src { min-width:0; }
 .flow-notes { position:relative; min-width:0; }
 .flow-note { position:absolute; left:0; right:0; z-index:2; padding:8px 10px; border:1px solid #a8a29e;
@@ -1017,7 +1017,7 @@ const flowNotes = {
     }
     this.schedule();
   },
-  // Anchor to the first nonblank source character and stack tall notes without overlap.
+  // Center both columns and connect note centers to source ends without covering text.
   layout() {
     const diagram = this.row?.querySelector(".with-notes");
     if (!diagram || document.getElementById("tab-flow").hidden) return;
@@ -1029,28 +1029,39 @@ const flowNotes = {
     const markerId = this.row.id + "-note-arrow";
     // Only fixed markup enters innerHTML; all explanation text uses textContent.
     wires.innerHTML = '<defs><marker id="' + markerId + '" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>';
-    let bottom = 0;
-    this.row.querySelectorAll("pre.src .chunk").forEach((ch, i) => {
+    const items = [...this.row.querySelectorAll("pre.src .chunk")].map((ch, i) => {
       const walker = document.createTreeWalker(ch, NodeFilter.SHOW_TEXT);
       let text, anchor = ch.getBoundingClientRect();
       while ((text = walker.nextNode())) {
         if (text.parentElement.closest(".step-link")) continue;
-        const offset = text.textContent.search(/\S/);
+        const offset = text.textContent.search(/\S\s*$/);
         if (offset < 0) continue;
         const range = document.createRange();
         range.setStart(text, offset);
         range.setEnd(text, offset + 1);
         anchor = range.getBoundingClientRect();
-        break;
       }
-      const sy = anchor.top + anchor.height / 2 - box.top;
-      const sx = Math.max(pre.left + 4, Math.min(anchor.right + 3, pre.right - 4)) - box.left;
       const note = notes.children[i];
-      const top = Math.max(0, sy - 14, bottom);
+      // Hidden source ends attach to the right viewport edge, never across visible code.
+      const right = anchor.right < pre.left || anchor.right >= pre.right - 12
+        ? pre.right - 4 : anchor.right + 8;
+      return { note, height: note.getBoundingClientRect().height,
+        sx: right - box.left, sy: anchor.top + anchor.height / 2 - pre.top };
+    });
+    let remaining = items.reduce((sum, item) => sum + item.height, 0) + Math.max(0, items.length - 1) * 10;
+    const height = Math.max(pre.height, remaining);
+    const codeOffset = (height - pre.height) / 2;
+    notes.style.height = height + "px";
+    let bottom = 0;
+    items.forEach((item, i) => {
+      const { note, height: noteHeight, sx } = item;
+      const sy = item.sy + codeOffset;
+      // Reserve space for later cards so centering cannot push them out of the column.
+      const top = Math.min(Math.max(0, sy - noteHeight / 2, bottom), height - remaining);
       note.style.top = top + "px";
-      const height = note.getBoundingClientRect().height;
-      bottom = top + height + 10;
-      const ny = top + Math.min(height / 2, 24);
+      bottom = top + noteHeight + 10;
+      remaining -= noteHeight + 10;
+      const ny = top + noteHeight / 2;
       const path = document.createElementNS(wires.namespaceURI, "path");
       // Route through the gutter so displaced notes still point back to their source.
       const lane = nx - 12 - 24 * (i + 1) / (notes.children.length + 1);
@@ -1058,7 +1069,6 @@ const flowNotes = {
       path.setAttribute("marker-end", "url(#" + markerId + ")");
       wires.appendChild(path);
     });
-    notes.style.height = Math.max(0, bottom - 10) + "px";
   },
   // Keep the accessible button state and the mounted diagram in one write path.
   toggle() {
