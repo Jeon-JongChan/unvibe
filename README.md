@@ -71,7 +71,7 @@ Output is saved to `.docs/` by default (unless another directory is specified), 
 
 | Action | Behavior |
 |---|---|
-| Open a step in Shallow flow (`all`) | Switch to its Detailed flow code; the shallow view stops after direct calls |
+| Click a deeper `→ N` in Shallow flow (`all`) | Automatically switch to Detailed flow and jump to that step's code |
 | Hover statement | Show floating tooltip with origin label |
 | Click / tap / `Enter` / `Space` | Pin or unpin tooltip on that statement |
 | Double-click identifier | Highlight all matching identifiers in the current step |

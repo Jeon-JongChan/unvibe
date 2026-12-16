@@ -49,7 +49,7 @@ While tracing, also collect two concise summary lists for the second tab:
   {
     "lang": "en", "title": "...", "subtitle": "...",
     "scope": "all", "entrySteps": [1],
-    "labels": {"toc": "...", "close": "...", "tabFlow": "...", "tabShallow": "...", "shallowHint": "...", "unconnected": "...", "tabSummary": "...", "libraries": "...", "algorithms": "...", "empty": "...", "flowNotes": "..."},
+    "labels": {"toc": "...", "close": "...", "tabFlow": "...", "tabShallow": "...", "shallowHint": "...", "tabSummary": "...", "libraries": "...", "algorithms": "...", "empty": "...", "flowNotes": "..."},
     "sections": [{"id": "p1", "title": "..."}],
     "unconnected": ["path/File.ext"],
     "libraries": [{"name": "...", "role": "...", "steps": [1]}],
@@ -61,7 +61,7 @@ While tracing, also collect two concise summary lists for the second tab:
   Set `scope: "all"` and `entrySteps` for whole-project traces; omit them for named-function or `start` traces. In `all`, localize `tabShallow` as Shallow flow and `tabFlow` as Detailed flow. The CLI also recognizes the existing `--entry all` convention when `scope` is omitted.
 - **Fallback (no Python 3.9+, or non-UTF-8 source rejected by `render.py`)**: read [page.md](page.md) and [tone.md](tone.md) in this skill's directory and write the single HTML file directly (default `.docs/YYYY-MM-DD-HHMM-<entry>-flow.html` using current local time, `all` for `all` scope, sanitized `<entry>` in `[A-Za-z0-9_-]`, fallback `entry`, and `-2`/`-3` suffixes on collision).
 - Single file, no CDN, no external assets. Write prose in the user's language using concise, formal style.
-- For `all`, open on the Shallow flow tab and let each role summary open its corresponding Detailed flow step. Follow [page.md](page.md#shallow-flow-tab) without duplicating source excerpts or expanding callees' internal calls in the shallow view.
+- For `all`, open on the Shallow flow tab using the same code/tree/notes layout as Detailed flow, filtered to entry points and their direct callees (`data-deep="1"` on deeper steps). Follow [page.md](page.md#shallow-flow-tab) without duplicating source excerpts or IDs.
 - Include the top-level Flow notes toggle: when enabled, show the selected step and its immediate preceding/following steps, preferring gray single-line explanations with a red arrow pointing toward code. Use non-overlapping side cards and connectors only where there is insufficient space for the full explanation; wrap long cards to readable line lengths. Follow [page.md](page.md#flow-notes-option) for both rendering paths.
 
 ## 4. Final check

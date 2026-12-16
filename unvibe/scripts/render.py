@@ -195,7 +195,12 @@ def render_chunks(step: dict, lines: list[str], branch_ids: set[int]) -> tuple[s
     return "".join(spans), expected
 
 
-def build_file_tree(steps: list[dict], unconnected: list[str], branch_ids: set[int]) -> str:
+def build_file_tree(
+    steps: list[dict],
+    unconnected: list[str],
+    branch_ids: set[int],
+    shallow_ids: set[int] | None = None,
+) -> str:
     """Build nested <ul> HTML representing the project directory tree and step anchors."""
     tree: dict = {}
 
@@ -212,8 +217,9 @@ def build_file_tree(steps: list[dict], unconnected: list[str], branch_ids: set[i
     for rel_path in unconnected:
         insert_file(rel_path)
 
-    def render_node(node: dict) -> str:
+    def render_node(node: dict) -> tuple[str, bool]:
         items: list[str] = []
+        any_shallow = False
         # Directories first, then files, preserving stable alphabetical order.
         dirs = sorted(k for k in node if k.endswith("/"))
         files = sorted(k for k in node if not k.endswith("/") and k != "__funcs__")
@@ -230,25 +236,39 @@ def build_file_tree(steps: list[dict], unconnected: list[str], branch_ids: set[i
                     child = child[only_dir]
                 else:
                     break
-            items.append(f"<li>{html.escape(label)}<ul>{render_node(child)}</ul></li>")
+            child_html, child_shallow = render_node(child)
+            if child_shallow:
+                any_shallow = True
+            deep_attr = ' data-deep="1"' if shallow_ids is not None and not child_shallow else ""
+            items.append(f"<li{deep_attr}>{html.escape(label)}<ul>{child_html}</ul></li>")
         for f in files:
             funcs: dict[str, list[int]] = node[f]["__funcs__"]
             if not funcs:
-                items.append(f"<li>{html.escape(f)}</li>")
+                deep_attr = ' data-deep="1"' if shallow_ids is not None else ""
+                items.append(f"<li{deep_attr}>{html.escape(f)}</li>")
             else:
                 func_items = []
+                file_shallow = False
                 for fn_name, ids in funcs.items():
+                    fn_shallow = shallow_ids is None or any(i in shallow_ids for i in ids)
+                    if fn_shallow:
+                        file_shallow = True
                     anchors = "".join(
-                        f'<a class="branch" href="#n{i}">{i}</a>'
-                        if i in branch_ids
-                        else f'<a href="#n{i}">{i}</a>'
+                        f'<a{" class=\"branch\"" if i in branch_ids else ""}'
+                        f'{" data-deep=\"1\"" if shallow_ids is not None and i not in shallow_ids else ""}'
+                        f' href="#n{i}">{i}</a>'
                         for i in ids
                     )
-                    func_items.append(f"<li>{html.escape(fn_name)}{anchors}</li>")
-                items.append(f"<li>{html.escape(f)}<ul>{''.join(func_items)}</ul></li>")
-        return "".join(items)
+                    fn_deep = ' data-deep="1"' if shallow_ids is not None and not fn_shallow else ""
+                    func_items.append(f"<li{fn_deep}>{html.escape(fn_name)}{anchors}</li>")
+                if file_shallow:
+                    any_shallow = True
+                file_deep = ' data-deep="1"' if shallow_ids is not None and not file_shallow else ""
+                items.append(f"<li{file_deep}>{html.escape(f)}<ul>{''.join(func_items)}</ul></li>")
+        return "".join(items), any_shallow
 
-    return render_node(tree)
+    tree_html, _ = render_node(tree)
+    return tree_html
 
 
 def render_summary_list(
@@ -279,19 +299,20 @@ def render_summary_list(
     return f'<ul class="summary-list">{"".join(rows)}</ul>'
 
 
-def render_shallow_flow(spec: dict, labels: dict, empty_label: str) -> str:
-    """Show flow starts and direct callees, reusing detailed summaries without expanding grandchildren."""
+def compute_shallow_steps(spec: dict) -> set[int]:
+    """Return step IDs for flow starts and their direct callees, excluding grandchildren."""
     steps = spec.get("steps") or []
-    nodes: dict[int, dict] = {}
     functions: dict[tuple[str, str], int] = {}
     canonical: dict[int, int] = {}
+    nodes: list[int] = []
     for step in steps:
         sid = int(step["id"])
         key = (step["file"].replace("\\", "/"), step["function"])
         first = functions.setdefault(key, sid)
         canonical[sid] = first
-        nodes.setdefault(first, step)
-    edges: dict[int, dict[int, bool]] = {sid: {} for sid in nodes}
+        if first == sid:
+            nodes.append(first)
+    edges: dict[int, set[int]] = {sid: set() for sid in nodes}
     for step in steps:
         source = canonical[int(step["id"])]
         for chunk in step.get("chunks") or []:
@@ -299,9 +320,7 @@ def render_shallow_flow(spec: dict, labels: dict, empty_label: str) -> str:
                 target_id = int(link["target"])
                 if target_id not in canonical:
                     raise ValueError(f"shallow flow: unknown target step {target_id}")
-                target = canonical[target_id]
-                branch = bool(link.get("branch") or nodes[target].get("branch"))
-                edges[source][target] = edges[source].get(target, True) and branch
+                edges[source].add(canonical[target_id])
 
     roots: list[int] = []
     for entry in spec.get("entrySteps") or []:
@@ -314,7 +333,7 @@ def render_shallow_flow(spec: dict, labels: dict, empty_label: str) -> str:
         incoming = {target for source, calls in edges.items() for target in calls if source != target}
         roots = [sid for sid in nodes if sid not in incoming]
 
-    # Traverse only for component coverage; rendering below always stops after direct calls.
+    # Traverse only for component coverage; shallow mode stops after direct calls.
     covered: set[int] = set()
 
     def cover(start: int) -> None:
@@ -334,38 +353,10 @@ def render_shallow_flow(spec: dict, labels: dict, empty_label: str) -> str:
             roots.append(sid)
             cover(sid)
 
-    def card(sid: int, branch: bool = False) -> str:
-        """Link a compact role summary to its first detailed excerpt with escaped source metadata."""
-        step = nodes[sid]
-        cls = "shallow-node branch" if branch or step.get("branch") else "shallow-node"
-        path = step["file"].replace("\\", "/")
-        return (
-            f'<div class="{cls}" data-step="{sid}">'
-            f'<h3><a class="shallow-jump" href="#n{sid}"><span class="step-ref">{sid}</span> {html.escape(step["brief"])}</a></h3>'
-            f'<p class="shallow-path"><code>{html.escape(path)} · {html.escape(step["function"])}</code></p>'
-            f'<p>{html.escape(step["summary"])}</p></div>'
-        )
-
-    groups: list[str] = []
+    shallow_canonicals: set[int] = set(roots)
     for root in roots:
-        children = "".join(
-            f'<li><span class="shallow-arrow" aria-hidden="true">→</span>{card(target, branch)}</li>'
-            for target, branch in edges[root].items()
-        )
-        cls = "shallow-group" if children else "shallow-group leaf"
-        groups.append(
-            f'<section class="{cls}" data-root="{root}">{card(root)}'
-            + (f'<ol class="shallow-calls">{children}</ol>' if children else "")
-            + '</section>'
-        )
-    body = "".join(groups) or f'<p class="summary-empty">{empty_label}</p>'
-    files = spec.get("unconnected") or []
-    if files:
-        heading = html.escape(labels.get("unconnected", "Files without traced calls"))
-        items = "".join(f'<li><code>{html.escape(path)}</code></li>' for path in files)
-        body += f'<section class="shallow-files"><h2>{heading}</h2><ul>{items}</ul></section>'
-    hint = html.escape(labels.get("shallowHint", "Flow starts and direct calls only. Open a step for details; static links do not guarantee runtime order."))
-    return f'<p class="shallow-hint">{hint}</p>{body}'
+        shallow_canonicals.update(edges[root])
+    return {sid for sid, canon in canonical.items() if canon in shallow_canonicals}
 
 
 def verify_html(html_text: str, expected_excerpts: list[str]) -> None:
@@ -409,7 +400,7 @@ header p { margin:4px 0 0; color:#d6d3d1; font-size:13px; }
 .tab:hover { color:#fafaf9; }
 .tab.active { color:#fafaf9; border-bottom-color:#fde047; }
 .layout { display:flex; align-items:flex-start; gap:12px; width:100%; margin:0; padding:12px; }
-.layout[hidden], .summary-panel[hidden], .shallow-panel[hidden] { display:none; }
+.layout[hidden], .summary-panel[hidden] { display:none; }
 main { flex:1; min-width:0; margin:0; padding:4px 4px 24px; }
 h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
 .map { position:sticky; top:12px; width:400px; flex:none; max-height:calc(100vh - 24px);
@@ -440,24 +431,9 @@ pre.src a.step-link { color:#1c1917; background:#fde047; text-decoration:none; f
   font-size:11px; line-height:1.4; padding:0 4px; margin-left:4px; border-radius:2px; white-space:nowrap; }
 pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
 .summary-panel { width:100%; margin:0; padding:16px 12px 28px; }
-.shallow-panel { width:100%; padding:12px; }
-.shallow-hint { margin:0 0 12px; color:var(--sub); }
-.shallow-group { display:grid; grid-template-columns:minmax(220px,1fr) minmax(0,2fr); align-items:start; gap:18px;
-  border:1px solid var(--line); padding:14px; margin-bottom:12px; }
-.shallow-group.leaf { grid-template-columns:1fr; }
-.shallow-node { background:var(--card); border:1px solid var(--line); padding:12px; min-width:0; overflow-wrap:anywhere; }
-.shallow-node h3 { margin:0 0 6px; font-size:15px; }
-.shallow-node h3 a { color:var(--ink); text-decoration:none; }
-.shallow-node h3 a:hover { color:#1d4ed8; }
-.shallow-node h3 a:focus-visible { outline:2px solid #1d4ed8; outline-offset:3px; }
-.shallow-node p { margin:6px 0 0; font-size:14px; }
-.shallow-node .shallow-path { color:var(--sub); font:12px/1.5 ui-monospace,Consolas,monospace; }
-.shallow-node.branch .step-ref { background:#b45309; }
-.shallow-calls { list-style:none; padding:0; margin:0; display:grid; gap:10px; }
-.shallow-calls li { display:grid; grid-template-columns:20px minmax(0,1fr); gap:8px; align-items:start; }
-.shallow-arrow { padding-top:12px; color:var(--sub); }
-.shallow-files { padding:12px; background:var(--card); border:1px solid var(--line); overflow-wrap:anywhere; }
-@media (max-width:700px) { .shallow-group { grid-template-columns:1fr; } }
+.shallow-hint { display:none; margin:0 0 10px; font-size:13px; color:var(--sub); }
+.layout.shallow-mode .shallow-hint { display:block; }
+.layout.shallow-mode [data-deep="1"] { display:none; }
 .summary-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px; align-items:start; }
 .summary-card { background:var(--card); border:1px solid var(--line); padding:14px 16px 16px; }
 .summary-card h2 { margin:0 0 12px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
@@ -821,7 +797,7 @@ function closeCallMenu(restoreFocus) {
   if (restoreFocus && prev) prev.focus({ preventScroll: true });
 }
 function jumpToChunk(ch) {
-  showTab("tab-flow");
+  ensureRowVisible(ch.closest("article.row"));
   ch.scrollIntoView({ behavior: "smooth", block: "center" });
   ch.focus({ preventScroll: true });
   hideTip();
@@ -960,9 +936,9 @@ function jumpToStep(tid) {
   closeDefPop();
   hidePeek();
   closePinned();
-  showTab("tab-flow");
   const row = document.getElementById(tid);
   if (!row) return;
+  ensureRowVisible(row);
   row.scrollIntoView({ behavior: "smooth", block: "start" });
   const firstChunk = row.querySelector(".chunk");
   if (firstChunk) {
@@ -1112,11 +1088,16 @@ const flowNotes = {
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.layout(); });
   },
   // Keep the selected article and its immediate neighbors mounted without recreating retained notes.
+  visibleArticles() {
+    const shallow = document.getElementById("tab-flow").classList.contains("shallow-mode");
+    return shallow ? this.articles.filter(a => !a.hasAttribute("data-deep")) : this.articles;
+  },
   sync(row = this.row) {
     this.row = row;
-    const index = this.articles.indexOf(row);
+    const list = this.visibleArticles();
+    const index = list.indexOf(row);
     const wanted = new Set(this.enabled && index >= 0 && !document.getElementById("tab-flow").hidden
-      ? this.articles.slice(Math.max(0, index - 1), index + 2) : []);
+      ? list.slice(Math.max(0, index - 1), index + 2) : []);
     if (wanted.size === this.rows.size && [...wanted].every(article => this.rows.has(article))) {
       this.schedule();
       return;
@@ -1300,37 +1281,57 @@ document.querySelectorAll("article.row").forEach(row => {
 });
 document.fonts?.ready.then(() => flowNotes.schedule());
 document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
+const tabFlow = document.getElementById("tab-flow");
+const tabSummary = document.getElementById("tab-summary");
 const tabs = [...document.querySelectorAll(".tabs .tab")];
 const tabScroll = new Map();
-// Switch panels and synchronize transient popups and persistent flow notes.
-function showTab(panelId) {
-  const previous = tabs.find(btn => btn.getAttribute("aria-selected") === "true")?.getAttribute("aria-controls");
-  if (previous !== panelId) tabScroll.set(previous, scrollY);
+let lastFlowView = tabFlow.classList.contains("shallow-mode") ? "shallow" : "detailed";
+// Switch between shallow flow, detailed flow, and summary views under one owner.
+function showTab(view, skipScroll = false) {
+  const previous = tabs.find(btn => btn.getAttribute("aria-selected") === "true")?.dataset.view;
+  if (previous && previous !== view) tabScroll.set(previous, scrollY);
   closePinned();
   hidePeek();
   closeCallMenu();
   closeDefPop();
   tabs.forEach(btn => {
-    const active = btn.getAttribute("aria-controls") === panelId;
+    const active = btn.dataset.view === view;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", active ? "true" : "false");
-    const panel = document.getElementById(btn.getAttribute("aria-controls"));
-    if (panel) panel.hidden = !active;
   });
-  // Restore the reading position when moving between the overview and detailed code.
-  if (previous !== panelId) window.scrollTo(0, tabScroll.get(panelId) || 0);
-  if (panelId === "tab-flow") pick();
-  else flowNotes.sync(null);
+  const isSummary = view === "summary";
+  tabSummary.hidden = !isSummary;
+  tabFlow.hidden = isSummary;
+  if (!isSummary) {
+    lastFlowView = view;
+    tabFlow.classList.toggle("shallow-mode", view === "shallow");
+    tabFlow.setAttribute("aria-labelledby", view === "shallow" ? "btn-shallow" : "btn-flow");
+  }
+  if (!skipScroll && previous !== view) window.scrollTo(0, tabScroll.get(view) || 0);
+  if (isSummary) flowNotes.sync(null);
+  else pick();
 }
-tabs.forEach(btn => btn.addEventListener("click", () => showTab(btn.getAttribute("aria-controls"))));
+// Reveal a target step or section, switching to detailed flow only when it is hidden in shallow mode.
+function ensureRowVisible(el) {
+  if (!el) return;
+  if (el.hasAttribute("data-deep")) { showTab("detailed", true); return; }
+  if (tabFlow.hidden) showTab(lastFlowView, true);
+}
+tabs.forEach(btn => btn.addEventListener("click", () => showTab(btn.dataset.view)));
+document.querySelectorAll('a.step-link[href^="#n"]').forEach(a => a.addEventListener("click", e => {
+  const tid = a.getAttribute("href").slice(1);
+  const target = document.getElementById(tid);
+  if (target && tabFlow.classList.contains("shallow-mode") && target.hasAttribute("data-deep")) {
+    e.preventDefault();
+    jumpToStep(tid);
+  }
+}));
 document.querySelectorAll("#toc a").forEach(a => a.addEventListener("click", () => {
   toc.close();
-  showTab("tab-flow");
+  ensureRowVisible(document.getElementById(a.getAttribute("href").slice(1)));
 }));
-document.querySelectorAll(".step-ref").forEach(a => a.addEventListener("click", () => showTab("tab-flow")));
-document.querySelectorAll(".shallow-jump").forEach(a => a.addEventListener("click", e => {
-  e.preventDefault();
-  jumpToStep(a.getAttribute("href").slice(1));
+document.querySelectorAll(".step-ref").forEach(a => a.addEventListener("click", () => {
+  ensureRowVisible(document.getElementById(a.getAttribute("href").slice(1)));
 }));
 const byId = new Map();
 document.querySelectorAll(".ftree a").forEach(a => {
@@ -1356,13 +1357,13 @@ function mark(id) {
 }
 // Select the reading-line article while preserving a visible keyboard target.
 function pick() {
-  if (document.getElementById("tab-flow").hidden) return;
-  const articles = document.querySelectorAll("article.row");
+  if (tabFlow.hidden) return;
+  const articles = flowNotes.visibleArticles();
   let best = articles[0];
   articles.forEach(el => { if (el.getBoundingClientRect().top <= 150) best = el; });
   // Keep a visible keyboard target selected while note expansion triggers scrolling.
-  const focused = document.activeElement.closest("article.row");
-  if (flowNotes.enabled && focused) {
+  const focused = document.activeElement?.closest("article.row");
+  if (flowNotes.enabled && focused && articles.includes(focused)) {
     const rect = document.activeElement.getBoundingClientRect();
     if (rect.bottom > 0 && rect.top < innerHeight) best = focused;
   }
@@ -1406,6 +1407,12 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         raise ValueError("spec must include at least one step or unconnected file")
 
     branch_ids = {int(st["id"]) for st in steps if st.get("branch")}
+    shallow_ids = compute_shallow_steps(spec) if shallow else None
+    shallow_sections = (
+        {st.get("section") for st in steps if int(st["id"]) in shallow_ids and st.get("section")}
+        if shallow_ids is not None
+        else None
+    )
 
     if sections:
         toc_links = "".join(
@@ -1418,9 +1425,17 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
             for st in steps
         )
 
-    tree_html = build_file_tree(steps, unconnected, branch_ids)
+    tree_html = build_file_tree(steps, unconnected, branch_ids, shallow_ids)
     line_cache: dict[str, list[str]] = {}
     main_parts: list[str] = []
+    if shallow:
+        hint = html.escape(
+            labels.get(
+                "shallowHint",
+                "Flow starts and direct calls only. Click → N on any deeper call to open it in Detailed flow; static links do not guarantee runtime order.",
+            )
+        )
+        main_parts.append(f'<p class="shallow-hint">{hint}</p>')
     expected_excerpts: list[str] = []
     emitted_sections: set[str] = set()
 
@@ -1428,19 +1443,21 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         sec_id = step.get("section")
         if sec_id and sec_id in section_titles and sec_id not in emitted_sections:
             emitted_sections.add(sec_id)
+            sec_deep = ' data-deep="1"' if shallow_sections is not None and sec_id not in shallow_sections else ""
             main_parts.append(
-                f'<h2 id="{html.escape(sec_id, quote=True)}">{html.escape(section_titles[sec_id])}</h2>'
+                f'<h2 id="{html.escape(sec_id, quote=True)}"{sec_deep}>{html.escape(section_titles[sec_id])}</h2>'
             )
         lines = read_source_lines(root, step["file"], line_cache)
         chunks_html, expected = render_chunks(step, lines, branch_ids)
         expected_excerpts.append(expected)
         sid = int(step["id"])
         row_cls = "row branch" if sid in branch_ids else "row"
+        row_deep = ' data-deep="1"' if shallow_ids is not None and sid not in shallow_ids else ""
         file_rel = step["file"].replace("\\", "/")
         code_lang = re.sub(r"[^A-Za-z0-9_+-]", "", step.get("language", "text")) or "text"
         lnums = "\n".join(str(n) for n in range(int(step["start"]), int(step["end"]) + 1))
         main_parts.append(
-            f'<article class="{row_cls}" id="n{sid}">'
+            f'<article class="{row_cls}" id="n{sid}"{row_deep}>'
             f'<div class="meta">'
             f'<span class="ord">{sid}</span>'
             f'<span class="brief">{html.escape(step["brief"])}</span>'
@@ -1456,18 +1473,14 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
 
     libraries_html = render_summary_list(spec.get("libraries") or [], "role", empty_label, branch_ids)
     algorithms_html = render_summary_list(spec.get("algorithms") or [], "summary", empty_label, branch_ids)
-    shallow_html = render_shallow_flow(spec, labels, empty_label) if shallow else ""
     shallow_tab = (
-        f'<button class="tab active" id="btn-shallow" type="button" role="tab" aria-selected="true" aria-controls="tab-shallow">{tab_shallow_label}</button>'
-        if shallow else ""
-    )
-    shallow_panel = (
-        f'<section class="shallow-panel" id="tab-shallow" role="tabpanel" aria-labelledby="btn-shallow">{shallow_html}</section>'
+        f'<button class="tab active" id="btn-shallow" type="button" role="tab" aria-selected="true" aria-controls="tab-flow" data-view="shallow">{tab_shallow_label}</button>'
         if shallow else ""
     )
     flow_active = "" if shallow else " active"
     flow_selected = "false" if shallow else "true"
-    flow_hidden = " hidden" if shallow else ""
+    flow_cls = "layout shallow-mode" if shallow else "layout"
+    flow_label_id = "btn-shallow" if shallow else "btn-flow"
 
     doc = (
         f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n'
@@ -1478,13 +1491,12 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'<button id="toc-btn" type="button">{toc_label}</button></div></header>\n'
         f'<nav class="tabs" role="tablist">'
         f'{shallow_tab}'
-        f'<button class="tab{flow_active}" id="btn-flow" type="button" role="tab" aria-selected="{flow_selected}" aria-controls="tab-flow">{tab_flow_label}</button>'
-        f'<button class="tab" id="btn-summary" type="button" role="tab" aria-selected="false" aria-controls="tab-summary">{tab_summary_label}</button>'
+        f'<button class="tab{flow_active}" id="btn-flow" type="button" role="tab" aria-selected="{flow_selected}" aria-controls="tab-flow" data-view="detailed">{tab_flow_label}</button>'
+        f'<button class="tab" id="btn-summary" type="button" role="tab" aria-selected="false" aria-controls="tab-summary" data-view="summary">{tab_summary_label}</button>'
         f'</nav>\n'
         f'<dialog id="toc"><h2>{toc_label}</h2>{toc_links}'
         f'<form method="dialog"><button type="submit">{close_label}</button></form></dialog>\n'
-        f'{shallow_panel}'
-        f'<div class="layout" id="tab-flow" role="tabpanel" aria-labelledby="btn-flow"{flow_hidden}>'
+        f'<div class="{flow_cls}" id="tab-flow" role="tabpanel" aria-labelledby="{flow_label_id}">'
         f'<aside class="map" id="map"><ul class="ftree">{tree_html}</ul></aside>'
         f'<main>{"".join(main_parts)}</main></div>\n'
         f'<section class="summary-panel" id="tab-summary" role="tabpanel" aria-labelledby="btn-summary" hidden>'
