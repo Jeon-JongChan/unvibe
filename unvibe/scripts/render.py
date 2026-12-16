@@ -319,7 +319,7 @@ header p { margin:4px 0 0; color:#d6d3d1; font-size:13px; }
   font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
 .tab:hover { color:#fafaf9; }
 .tab.active { color:#fafaf9; border-bottom-color:#fde047; }
-.layout { display:flex; align-items:flex-start; gap:12px; max-width:1440px; margin:0 auto; padding:12px; }
+.layout { display:flex; align-items:flex-start; gap:12px; width:100%; margin:0; padding:12px; }
 .layout[hidden], .summary-panel[hidden] { display:none; }
 main { flex:1; min-width:0; margin:0; padding:4px 4px 24px; }
 h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
@@ -350,7 +350,7 @@ h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); pad
 pre.src a.step-link { color:#1c1917; background:#fde047; text-decoration:none; font-weight:700;
   font-size:11px; line-height:1.4; padding:0 4px; margin-left:4px; border-radius:2px; white-space:nowrap; }
 pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
-.summary-panel { max-width:1440px; margin:0 auto; padding:16px 12px 28px; }
+.summary-panel { width:100%; margin:0; padding:16px 12px 28px; }
 .summary-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px; align-items:start; }
 .summary-card { background:var(--card); border:1px solid var(--line); padding:14px 16px 16px; }
 .summary-card h2 { margin:0 0 12px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
@@ -409,7 +409,7 @@ pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; lin
 pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:transparent; }
 .code-frame { overflow:auto; }
 .code-diagram { position:relative; }
-.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) 300px; gap:48px; min-width:660px; align-items:center; }
+.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) clamp(300px,32%,460px); gap:48px; min-width:660px; align-items:center; }
 .code-diagram.with-notes pre.src { min-width:0; }
 .flow-notes { position:relative; min-width:0; }
 .flow-note { position:absolute; left:0; right:0; z-index:2; padding:8px 10px; border:1px solid #a8a29e;
@@ -448,23 +448,30 @@ JS = r"""const LANGS = {
   go: { kw:"break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var true false nil iota", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
   rust: { kw:"as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
   c: { kw:"auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while true false NULL nullptr class namespace template typename public private protected virtual override new delete", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
-  kotlin: { kw:"as break class continue do else false for fun if in interface is null object package return super this throw true try typealias val var when while by data enum sealed suspend override private protected public internal open companion", c:/\/\*[\s\S]*?\*\/|\/\/.*/ }
+  kotlin: { kw:"as break class continue do else false for fun if in interface is null object package return super this throw true try typealias val var when while by data enum sealed suspend override private protected public internal open companion", c:/\/\*[\s\S]*?\*\/|\/\/.*/ },
+  lua: { kw:"and break do else elseif end false for function if in local nil not or repeat return then true until while continue export type typeof", c:/--\[(?<commentEquals>=*)\[[\s\S]*?\]\k<commentEquals>\]|--[^\n]*/ }
 };
 LANGS.javascript = LANGS.js; LANGS.typescript = LANGS.ts; LANGS.py = LANGS.python;
 LANGS.rs = LANGS.rust; LANGS.cpp = LANGS.c; LANGS.csharp = LANGS.c; LANGS.cs = LANGS.c; LANGS.kt = LANGS.kotlin;
+LANGS.luau = LANGS.lua;
+// Escape highlighted source without allowing source text to become HTML.
 function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+// Classify comments and strings together so comment markers inside strings remain code.
 function paint(src, lang){
   const spec = LANGS[lang];
   const kw = spec ? new Set(spec.kw.split(" ")) : null;
   const cSrc = spec ? spec.c.source : "(?!)";
-  const re = new RegExp(cSrc + '|"{3}[\\s\\S]*?"{3}|\'{3}[\\s\\S]*?\'{3}|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`|@[A-Za-z_][\\w]*|\\b\\d[\\d_.]*[fFdDlL]?\\b|(?<![\\p{L}\\p{N}_$])[\\p{L}_$][\\p{L}\\p{N}_$]*(?![\\p{L}\\p{N}_$])', "gu");
+  const comment = new RegExp("^(?:" + cSrc + ")$", "u");
+  const lua = lang === "lua" || lang === "luau";
+  const longString = lua ? '\\[(?<stringEquals>=*)\\[[\\s\\S]*?\\]\\k<stringEquals>\\]|' : '';
+  const re = new RegExp(cSrc + '|' + longString + '"{3}[\\s\\S]*?"{3}|\'{3}[\\s\\S]*?\'{3}|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`|@[A-Za-z_][\\w]*|\\b\\d[\\d_.]*[fFdDlL]?\\b|(?<![\\p{L}\\p{N}_$])[\\p{L}_$][\\p{L}\\p{N}_$]*(?![\\p{L}\\p{N}_$])', "gu");
   let out = "", i = 0, m;
   while ((m = re.exec(src))) {
     out += esc(src.slice(i, m.index));
     const t = m[0];
     let cls = "";
-    if (t.startsWith("/*") || t.startsWith("//") || ((lang === "python" || lang === "py") && t.startsWith("#"))) cls = "tok-c";
-    else if (t.startsWith('"') || t.startsWith("'") || t.startsWith("`")) cls = "tok-s";
+    if (comment.test(t)) cls = "tok-c";
+    else if (t.startsWith('"') || t.startsWith("'") || t.startsWith("`") || (lua && t.startsWith("["))) cls = "tok-s";
     else if (t.startsWith("@")) cls = "tok-a";
     else if (kw && kw.has(t)) cls = "tok-k";
     else if (/^\d/.test(t)) cls = "tok-n";
@@ -478,6 +485,16 @@ function paint(src, lang){
   }
   return out + esc(src.slice(i));
 }
+// Share significant source nodes between explanation eligibility and arrow anchoring.
+function sourceTextNodes(ch) {
+  const walker = document.createTreeWalker(ch, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let node;
+  while ((node = walker.nextNode())) {
+    if (node.textContent.trim() && !node.parentElement.closest(".tok-c, .step-link")) nodes.push(node);
+  }
+  return nodes;
+}
 document.querySelectorAll("pre.src code").forEach(code => {
   const m = (code.className || "").match(/language-([A-Za-z0-9_+-]+)/);
   const lang = m ? m[1].toLowerCase() : "text";
@@ -488,6 +505,11 @@ document.querySelectorAll("pre.src code").forEach(code => {
       span.innerHTML = paint(node.textContent, lang);
       node.replaceWith(span);
     });
+    // Keep comment text and coloring, but remove flow interaction from comment-only chunks.
+    if (!sourceTextNodes(ch).length) {
+      ch.classList.replace("chunk", "source-comment");
+      ["tabindex", "data-tip", "data-src"].forEach(attr => ch.removeAttribute(attr));
+    }
   });
 });
 const tip = document.getElementById("tip");
@@ -537,11 +559,11 @@ function closePinned() {
 }
 document.querySelectorAll("pre.src .chunk").forEach(ch => {
   ch.addEventListener("mouseenter", e => {
-    if (e.target.closest(".step-link, .fn-link")) return;
+    if (e.target.closest(".step-link, .fn-link, .tok-c")) return;
     if (!pinned) showTip(ch, e.clientX, e.clientY);
   });
   ch.addEventListener("mousemove", e => {
-    if (e.target.closest(".step-link, .fn-link")) { hideTip(); return; }
+    if (e.target.closest(".step-link, .fn-link, .tok-c")) { hideTip(); return; }
     if (!pinned) showTip(ch, e.clientX, e.clientY);
   });
   ch.addEventListener("mouseleave", hideTip);
@@ -553,7 +575,7 @@ document.querySelectorAll("pre.src .chunk").forEach(ch => {
   });
   ch.addEventListener("blur", hideTip);
   ch.addEventListener("click", e => {
-    if (e.target.closest(".step-link, .fn-link")) return;
+    if (e.target.closest(".step-link, .fn-link, .tok-c")) return;
     if (ch.closest(".with-notes")) return;
     if (e.detail > 1) { closePinned(); return; }
     e.preventDefault();
@@ -1030,10 +1052,8 @@ const flowNotes = {
     // Only fixed markup enters innerHTML; all explanation text uses textContent.
     wires.innerHTML = '<defs><marker id="' + markerId + '" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>';
     const items = [...this.row.querySelectorAll("pre.src .chunk")].map((ch, i) => {
-      const walker = document.createTreeWalker(ch, NodeFilter.SHOW_TEXT);
-      let text, anchor = ch.getBoundingClientRect();
-      while ((text = walker.nextNode())) {
-        if (text.parentElement.closest(".step-link")) continue;
+      let anchor = ch.getBoundingClientRect();
+      for (const text of sourceTextNodes(ch)) {
         const offset = text.textContent.search(/\S\s*$/);
         if (offset < 0) continue;
         const range = document.createRange();
