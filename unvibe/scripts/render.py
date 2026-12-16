@@ -409,13 +409,17 @@ pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; lin
 pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:transparent; }
 .code-frame { overflow:auto; }
 .code-diagram { position:relative; }
-/* Size each flow to its source, cap long lines, and give all remaining width to notes. */
-.code-diagram.with-notes { display:grid; grid-template-columns:fit-content(min(900px,60%,calc(100% - 348px))) minmax(300px,1fr); gap:48px; min-width:660px; align-items:center; }
+/* Reserve a side column only when an explanation cannot fit beside its source. */
+.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) 0; gap:0; min-width:660px; align-items:center; }
+.code-diagram.with-notes.has-cards { grid-template-columns:var(--flow-code-width) minmax(300px,1fr); gap:48px; }
 .code-diagram.with-notes pre.src { min-width:280px; }
 .flow-notes { position:relative; min-width:0; }
 .flow-note { position:absolute; left:0; right:0; z-index:2; padding:8px 10px; border:1px solid #a8a29e;
   background:#fffbeb; color:var(--ink); font:13px/1.6 system-ui,sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
 .flow-note .note-src { display:block; margin-top:6px; color:var(--sub); font-size:12px; }
+.flow-note.inline-note { right:auto; width:max-content; padding:0; border:0; background:transparent;
+  color:#a8a29e; font:12.5px/20px ui-monospace,Consolas,"D2Coding",monospace; white-space:nowrap; overflow-wrap:normal; }
+.flow-note.inline-note .note-src { position:absolute; width:1px; height:1px; margin:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .note-wires { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; overflow:visible; }
 .note-wires path { fill:none; stroke:#b45309; stroke-width:1.5; }
 .note-wires marker path { fill:#b45309; stroke:none; }
@@ -1006,7 +1010,9 @@ const flowNotes = {
       this.row.querySelectorAll(".chunk").forEach(ch => ch.removeAttribute("aria-describedby"));
       this.row.querySelector(".flow-notes")?.remove();
       this.row.querySelector(".note-wires")?.remove();
-      this.row.querySelector(".code-diagram")?.classList.remove("with-notes");
+      const previous = this.row.querySelector(".code-diagram");
+      previous?.classList.remove("with-notes", "has-cards");
+      previous?.style.removeProperty("--flow-code-width");
     }
     this.row = row;
     if (!this.enabled || !row || document.getElementById("tab-flow").hidden) return;
@@ -1018,7 +1024,11 @@ const flowNotes = {
       const note = document.createElement("div");
       note.className = "flow-note";
       note.id = row.id + "-note-" + i;
-      note.textContent = ch.dataset.tip || "";
+      const text = document.createElement("span");
+      text.className = "note-text";
+      text.textContent = ch.dataset.tip || "";
+      note.appendChild(text);
+      note.title = [ch.dataset.tip, ch.dataset.src].filter(Boolean).join("\n");
       if (ch.dataset.src) {
         const src = document.createElement("span");
         src.className = "note-src";
@@ -1040,18 +1050,33 @@ const flowNotes = {
     }
     this.schedule();
   },
-  // Center both columns and connect note centers to source ends without covering text.
+  // Fit complete one-line explanations after visible source, sharing slots on the same line.
+  inlinePositions(items, width) {
+    const positions = new Map(), ends = new Map();
+    items.forEach(item => {
+      const line = Math.round(item.sy);
+      const left = Math.max(item.lineRight + 12, (ends.get(line) || 0) + 12);
+      if (left + item.width > width - 14) return;
+      positions.set(item, left);
+      ends.set(line, left + item.width);
+    });
+    return positions;
+  },
+  // Prefer gray inline notes, reserving centered cards and arrows only for overflow.
   layout() {
     const diagram = this.row?.querySelector(".with-notes");
     if (!diagram || document.getElementById("tab-flow").hidden) return;
-    const box = diagram.getBoundingClientRect();
-    const pre = diagram.querySelector("pre.src").getBoundingClientRect();
+    const preElement = diagram.querySelector("pre.src");
+    let pre = preElement.getBoundingClientRect();
     const notes = diagram.querySelector(".flow-notes");
-    const nx = notes.getBoundingClientRect().left - box.left;
     const wires = diagram.querySelector(".note-wires");
     const markerId = this.row.id + "-note-arrow";
     // Only fixed markup enters innerHTML; all explanation text uses textContent.
     wires.innerHTML = '<defs><marker id="' + markerId + '" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>';
+    const sourceRange = document.createRange();
+    sourceRange.selectNodeContents(preElement.querySelector("code"));
+    const sourceRects = [...sourceRange.getClientRects()].filter(rect => rect.width > 0);
+    const scrollLeft = preElement.scrollLeft;
     const items = [...this.row.querySelectorAll("pre.src .chunk")].map((ch, i) => {
       let anchor = ch.getBoundingClientRect();
       for (const text of sourceTextNodes(ch)) {
@@ -1063,19 +1088,58 @@ const flowNotes = {
         anchor = range.getBoundingClientRect();
       }
       const note = notes.children[i];
-      // Hidden source ends attach to the right viewport edge, never across visible code.
-      const right = anchor.right < pre.left || anchor.right >= pre.right - 12
-        ? pre.right - 4 : anchor.right + 8;
-      return { note, height: note.getBoundingClientRect().height,
-        sx: right - box.left, sy: anchor.top + anchor.height / 2 - pre.top };
+      note.classList.add("inline-note");
+      note.querySelector(".note-text").textContent = (ch.dataset.tip || "").replace(/\s+/g, " ").trim();
+      const center = anchor.top + anchor.height / 2;
+      // Include trailing source comments, call badges, and other chunks when locating free space.
+      const lineRight = Math.max(anchor.right, ...sourceRects.filter(rect => rect.top <= center && rect.bottom >= center).map(rect => rect.right));
+      return { ch, note, width: note.getBoundingClientRect().width,
+        sourceEnd: anchor.right - pre.left + scrollLeft,
+        lineRight: lineRight - pre.left + scrollLeft, sy: center - pre.top };
     });
-    let remaining = items.reduce((sum, item) => sum + item.height, 0) + Math.max(0, items.length - 1) * 10;
+    const fullWidth = diagram.clientWidth;
+    const hasCards = this.inlinePositions(items, fullWidth).size < items.length;
+    diagram.classList.toggle("has-cards", hasCards);
+    if (hasCards) {
+      const cap = Math.max(280, Math.min(900, fullWidth * 0.6, fullWidth - 348));
+      const inline = this.inlinePositions(items, cap);
+      // Grow a tight code column only as far as the source and eligible inline notes need.
+      const sourceWidth = Math.max(280, ...sourceRects.map(rect => rect.right - pre.left + scrollLeft + 14));
+      const width = Math.max(Math.min(cap, sourceWidth), ...[...inline].map(([item, left]) => left + item.width + 14));
+      diagram.style.setProperty("--flow-code-width", width + "px");
+    } else diagram.style.removeProperty("--flow-code-width");
+    pre = preElement.getBoundingClientRect();
+    const box = diagram.getBoundingClientRect();
+    const notesLeft = notes.getBoundingClientRect().left;
+    const nx = notesLeft - box.left;
+    const inline = this.inlinePositions(items, pre.width);
+    const cards = items.filter(item => !inline.has(item));
+    cards.forEach(item => {
+      item.note.classList.remove("inline-note");
+      item.note.style.left = "0px";
+      item.note.style.clipPath = "";
+      item.note.querySelector(".note-text").textContent = item.ch.dataset.tip || "";
+      item.height = item.note.getBoundingClientRect().height;
+    });
+    let remaining = cards.reduce((sum, item) => sum + item.height, 0) + Math.max(0, cards.length - 1) * 10;
     const height = Math.max(pre.height, remaining);
     const codeOffset = (height - pre.height) / 2;
     notes.style.height = height + "px";
     let bottom = 0;
-    items.forEach((item, i) => {
-      const { note, height: noteHeight, sx } = item;
+    inline.forEach((left, item) => {
+      const x = pre.left + left - preElement.scrollLeft;
+      item.note.style.left = x - notesLeft + "px";
+      item.note.style.top = item.sy + codeOffset - 10 + "px";
+      // Inline explanations scroll with code and are clipped to its viewport without changing citations.
+      const clipLeft = Math.max(0, pre.left + 14 - x);
+      const clipRight = Math.max(0, x + item.width - pre.right + 14);
+      item.note.style.clipPath = `inset(0px ${clipRight}px 0px ${clipLeft}px)`;
+    });
+    cards.forEach((item, i) => {
+      const { note, height: noteHeight } = item;
+      const end = pre.left + item.sourceEnd - preElement.scrollLeft;
+      // Hidden source ends attach to the right viewport edge, never across visible code.
+      const sx = (end < pre.left || end >= pre.right - 12 ? pre.right - 4 : end + 8) - box.left;
       const sy = item.sy + codeOffset;
       // Reserve space for later cards so centering cannot push them out of the column.
       const top = Math.min(Math.max(0, sy - noteHeight / 2, bottom), height - remaining);
@@ -1085,7 +1149,7 @@ const flowNotes = {
       const ny = top + noteHeight / 2;
       const path = document.createElementNS(wires.namespaceURI, "path");
       // Route through the gutter so displaced notes still point back to their source.
-      const lane = nx - 12 - 24 * (i + 1) / (notes.children.length + 1);
+      const lane = nx - 12 - 24 * (i + 1) / (cards.length + 1);
       path.setAttribute("d", `M${nx},${ny} H${lane} V${sy} H${sx}`);
       path.setAttribute("marker-end", "url(#" + markerId + ")");
       wires.appendChild(path);

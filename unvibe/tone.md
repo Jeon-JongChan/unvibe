@@ -12,11 +12,14 @@ Explain input, output, and reason in one to three complete sentences (keep simpl
 
 ## Tooltip (`data-tip`)
 
-Explain the statement's input, output, and reason in one or two concise sentences so it is clear without decoding syntax. Align with any accurate comment directly above the statement without copying it verbatim; never use a section banner comment as an explanation. For nested calls, explain only what is needed to understand the statement's role. For early returns, state what is returned and why. Avoid:
+Explain the statement's input, output, and reason in one or two concise sentences so it is clear without decoding syntax. Ground every tooltip in the statement's own identifiers and role in this code; if the same sentence fits another statement unchanged, rewrite it. For declarations that do not run (types, interfaces, constants, imports, static configs), state what the name stands for and why this code declares it here—naming the consumer when not obvious—based only on evidence in the traced code. Align with any accurate comment directly above the statement without copying it verbatim; never use a section banner comment as an explanation. For nested calls, explain only what is needed to understand the statement's role. For early returns, state what is returned and why. Avoid:
 
 - empty filler that only says the step executes, or restating tokens ("calls X") without explaining input, output, and reason
+- reused template sentences across distinct statements, or generic language-mechanics commentary ("fixes the shape", "assigns a value") unless the mechanic itself is the point
 - stacking clauses so the result is hard to find
 - unexplained jargon where a plain word works
+
+Prefer one compact sentence that reads naturally beside code. Do not pad it with generic sentences about how the next statement uses a variable; use a second sentence only when it adds necessary context.
 
 ## Summary tab (`libraries` / `algorithms`)
 
