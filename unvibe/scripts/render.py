@@ -279,6 +279,95 @@ def render_summary_list(
     return f'<ul class="summary-list">{"".join(rows)}</ul>'
 
 
+def render_shallow_flow(spec: dict, labels: dict, empty_label: str) -> str:
+    """Show flow starts and direct callees, reusing detailed summaries without expanding grandchildren."""
+    steps = spec.get("steps") or []
+    nodes: dict[int, dict] = {}
+    functions: dict[tuple[str, str], int] = {}
+    canonical: dict[int, int] = {}
+    for step in steps:
+        sid = int(step["id"])
+        key = (step["file"].replace("\\", "/"), step["function"])
+        first = functions.setdefault(key, sid)
+        canonical[sid] = first
+        nodes.setdefault(first, step)
+    edges: dict[int, dict[int, bool]] = {sid: {} for sid in nodes}
+    for step in steps:
+        source = canonical[int(step["id"])]
+        for chunk in step.get("chunks") or []:
+            for link in chunk.get("links") or []:
+                target_id = int(link["target"])
+                if target_id not in canonical:
+                    raise ValueError(f"shallow flow: unknown target step {target_id}")
+                target = canonical[target_id]
+                branch = bool(link.get("branch") or nodes[target].get("branch"))
+                edges[source][target] = edges[source].get(target, True) and branch
+
+    roots: list[int] = []
+    for entry in spec.get("entrySteps") or []:
+        sid = int(entry)
+        if sid not in canonical:
+            raise ValueError(f"shallow flow: unknown entry step {sid}")
+        if canonical[sid] not in roots:
+            roots.append(canonical[sid])
+    if not roots:
+        incoming = {target for source, calls in edges.items() for target in calls if source != target}
+        roots = [sid for sid in nodes if sid not in incoming]
+
+    # Traverse only for component coverage; rendering below always stops after direct calls.
+    covered: set[int] = set()
+
+    def cover(start: int) -> None:
+        """Mark reachable functions without recursing, including shared calls and cycles."""
+        pending = [start]
+        while pending:
+            sid = pending.pop()
+            if sid in covered:
+                continue
+            covered.add(sid)
+            pending.extend(edges[sid])
+
+    for root in roots:
+        cover(root)
+    for sid in nodes:
+        if sid not in covered:
+            roots.append(sid)
+            cover(sid)
+
+    def card(sid: int, branch: bool = False) -> str:
+        """Link a compact role summary to its first detailed excerpt with escaped source metadata."""
+        step = nodes[sid]
+        cls = "shallow-node branch" if branch or step.get("branch") else "shallow-node"
+        path = step["file"].replace("\\", "/")
+        return (
+            f'<div class="{cls}" data-step="{sid}">'
+            f'<h3><a class="shallow-jump" href="#n{sid}"><span class="step-ref">{sid}</span> {html.escape(step["brief"])}</a></h3>'
+            f'<p class="shallow-path"><code>{html.escape(path)} · {html.escape(step["function"])}</code></p>'
+            f'<p>{html.escape(step["summary"])}</p></div>'
+        )
+
+    groups: list[str] = []
+    for root in roots:
+        children = "".join(
+            f'<li><span class="shallow-arrow" aria-hidden="true">→</span>{card(target, branch)}</li>'
+            for target, branch in edges[root].items()
+        )
+        cls = "shallow-group" if children else "shallow-group leaf"
+        groups.append(
+            f'<section class="{cls}" data-root="{root}">{card(root)}'
+            + (f'<ol class="shallow-calls">{children}</ol>' if children else "")
+            + '</section>'
+        )
+    body = "".join(groups) or f'<p class="summary-empty">{empty_label}</p>'
+    files = spec.get("unconnected") or []
+    if files:
+        heading = html.escape(labels.get("unconnected", "Files without traced calls"))
+        items = "".join(f'<li><code>{html.escape(path)}</code></li>' for path in files)
+        body += f'<section class="shallow-files"><h2>{heading}</h2><ul>{items}</ul></section>'
+    hint = html.escape(labels.get("shallowHint", "Flow starts and direct calls only. Open a step for details; static links do not guarantee runtime order."))
+    return f'<p class="shallow-hint">{hint}</p>{body}'
+
+
 def verify_html(html_text: str, expected_excerpts: list[str]) -> None:
     """Statically verify duplicate IDs, internal link targets, and verbatim citations."""
     parser = _CitationParser()
@@ -314,13 +403,13 @@ header p { margin:4px 0 0; color:#d6d3d1; font-size:13px; }
 #toc-btn, #notes-btn { background:#fafaf9; color:#1c1917; border:0; padding:8px 14px; font-family:inherit; font-size:14px; line-height:1.3; cursor:pointer; }
 #notes-btn[aria-pressed="true"] { background:#fde047; }
 #notes-btn:focus-visible { outline:2px solid #fde047; outline-offset:3px; }
-.tabs { display:flex; gap:4px; background:#292524; padding:0 22px; border-top:1px solid #44403c; }
+.tabs { display:flex; flex-wrap:wrap; gap:4px; background:#292524; padding:0 22px; border-top:1px solid #44403c; }
 .tab { background:transparent; color:#d6d3d1; border:0; border-bottom:2px solid transparent; padding:10px 14px;
   font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
 .tab:hover { color:#fafaf9; }
 .tab.active { color:#fafaf9; border-bottom-color:#fde047; }
 .layout { display:flex; align-items:flex-start; gap:12px; width:100%; margin:0; padding:12px; }
-.layout[hidden], .summary-panel[hidden] { display:none; }
+.layout[hidden], .summary-panel[hidden], .shallow-panel[hidden] { display:none; }
 main { flex:1; min-width:0; margin:0; padding:4px 4px 24px; }
 h2 { margin:20px 0 10px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
 .map { position:sticky; top:12px; width:400px; flex:none; max-height:calc(100vh - 24px);
@@ -351,6 +440,24 @@ pre.src a.step-link { color:#1c1917; background:#fde047; text-decoration:none; f
   font-size:11px; line-height:1.4; padding:0 4px; margin-left:4px; border-radius:2px; white-space:nowrap; }
 pre.src a.step-link.branch { background:#fb923c; color:#1c1917; }
 .summary-panel { width:100%; margin:0; padding:16px 12px 28px; }
+.shallow-panel { width:100%; padding:12px; }
+.shallow-hint { margin:0 0 12px; color:var(--sub); }
+.shallow-group { display:grid; grid-template-columns:minmax(220px,1fr) minmax(0,2fr); align-items:start; gap:18px;
+  border:1px solid var(--line); padding:14px; margin-bottom:12px; }
+.shallow-group.leaf { grid-template-columns:1fr; }
+.shallow-node { background:var(--card); border:1px solid var(--line); padding:12px; min-width:0; overflow-wrap:anywhere; }
+.shallow-node h3 { margin:0 0 6px; font-size:15px; }
+.shallow-node h3 a { color:var(--ink); text-decoration:none; }
+.shallow-node h3 a:hover { color:#1d4ed8; }
+.shallow-node h3 a:focus-visible { outline:2px solid #1d4ed8; outline-offset:3px; }
+.shallow-node p { margin:6px 0 0; font-size:14px; }
+.shallow-node .shallow-path { color:var(--sub); font:12px/1.5 ui-monospace,Consolas,monospace; }
+.shallow-node.branch .step-ref { background:#b45309; }
+.shallow-calls { list-style:none; padding:0; margin:0; display:grid; gap:10px; }
+.shallow-calls li { display:grid; grid-template-columns:20px minmax(0,1fr); gap:8px; align-items:start; }
+.shallow-arrow { padding-top:12px; color:var(--sub); }
+.shallow-files { padding:12px; background:var(--card); border:1px solid var(--line); overflow-wrap:anywhere; }
+@media (max-width:700px) { .shallow-group { grid-template-columns:1fr; } }
 .summary-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px; align-items:start; }
 .summary-card { background:var(--card); border:1px solid var(--line); padding:14px 16px 16px; }
 .summary-card h2 { margin:0 0 12px; font-size:17px; border-bottom:2px solid var(--ink); padding-bottom:4px; }
@@ -416,9 +523,12 @@ pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:tran
 .flow-notes { position:relative; min-width:0; }
 .flow-note { position:absolute; left:0; right:0; z-index:2; padding:8px 10px; border:1px solid #a8a29e;
   background:#fffbeb; color:var(--ink); font:13px/1.6 system-ui,sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
+.flow-note:not(.inline-note) { max-width:80ch; text-wrap:pretty; }
+.note-arrow { display:none; }
 .flow-note .note-src { display:block; margin-top:6px; color:var(--sub); font-size:12px; }
 .flow-note.inline-note { right:auto; width:max-content; padding:0; border:0; background:transparent;
   color:#a8a29e; font:12.5px/20px ui-monospace,Consolas,"D2Coding",monospace; white-space:nowrap; overflow-wrap:normal; }
+.flow-note.inline-note .note-arrow { display:inline-block; margin-right:8px; color:#f87171; font-weight:700; }
 .flow-note.inline-note .note-src { position:absolute; width:1px; height:1px; margin:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .note-wires { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; overflow:visible; }
 .note-wires path { fill:none; stroke:#b45309; stroke-width:1.5; }
@@ -988,10 +1098,12 @@ document.querySelectorAll('a.step-link[href^="#n"], .ftree a[href^="#n"], a.step
   bindPeek(a, () => stepPeekData(a.getAttribute("href").slice(1)));
 });
 const toc = document.getElementById("toc");
-// Own the option, mounted notes, and layout lifecycle for the selected flow step.
+// Own the option and the shared note lifecycle for the selected flow and its neighbors.
 const flowNotes = {
   enabled: false,
   row: null,
+  articles: [...document.querySelectorAll("article.row")],
+  rows: new Set(),
   frame: 0,
   observer: null,
   // Coalesce scrolling, resizing, and font changes into one geometry update.
@@ -999,24 +1111,38 @@ const flowNotes = {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.layout(); });
   },
-  // Preserve source text and build explanations outside code for citation safety.
+  // Keep the selected article and its immediate neighbors mounted without recreating retained notes.
   sync(row = this.row) {
-    if (row === this.row && !!row?.querySelector(".with-notes") === this.enabled) {
+    this.row = row;
+    const index = this.articles.indexOf(row);
+    const wanted = new Set(this.enabled && index >= 0 && !document.getElementById("tab-flow").hidden
+      ? this.articles.slice(Math.max(0, index - 1), index + 2) : []);
+    if (wanted.size === this.rows.size && [...wanted].every(article => this.rows.has(article))) {
       this.schedule();
       return;
     }
-    this.observer?.disconnect();
-    if (this.row) {
-      this.row.querySelectorAll(".chunk").forEach(ch => ch.removeAttribute("aria-describedby"));
-      this.row.querySelector(".flow-notes")?.remove();
-      this.row.querySelector(".note-wires")?.remove();
-      const previous = this.row.querySelector(".code-diagram");
-      previous?.classList.remove("with-notes", "has-cards");
-      previous?.style.removeProperty("--flow-code-width");
-    }
-    this.row = row;
-    if (!this.enabled || !row || document.getElementById("tab-flow").hidden) return;
     closePinned();
+    this.observer?.disconnect();
+    this.rows.forEach(article => { if (!wanted.has(article)) this.unmount(article); });
+    wanted.forEach(article => { if (!this.rows.has(article)) this.mount(article); });
+    this.rows = wanted;
+    if (wanted.size && typeof ResizeObserver !== "undefined") {
+      this.observer ||= new ResizeObserver(() => this.schedule());
+      wanted.forEach(article => this.observer.observe(article.querySelector(".code-diagram")));
+    }
+    this.schedule();
+  },
+  // Remove only notes leaving the preview window, preserving source and keyboard targets.
+  unmount(row) {
+    row.querySelectorAll(".chunk").forEach(ch => ch.removeAttribute("aria-describedby"));
+    row.querySelector(".flow-notes")?.remove();
+    row.querySelector(".note-wires")?.remove();
+    const diagram = row.querySelector(".code-diagram");
+    diagram.classList.remove("with-notes", "has-cards");
+    diagram.style.removeProperty("--flow-code-width");
+  },
+  // Build each article's explanations outside code to preserve citations and unique associations.
+  mount(row) {
     const diagram = row.querySelector(".code-diagram");
     const notes = document.createElement("aside");
     notes.className = "flow-notes";
@@ -1024,6 +1150,11 @@ const flowNotes = {
       const note = document.createElement("div");
       note.className = "flow-note";
       note.id = row.id + "-note-" + i;
+      const arrow = document.createElement("span");
+      arrow.className = "note-arrow";
+      arrow.textContent = "←";
+      arrow.setAttribute("aria-hidden", "true");
+      note.appendChild(arrow);
       const text = document.createElement("span");
       text.className = "note-text";
       text.textContent = ch.dataset.tip || "";
@@ -1044,11 +1175,6 @@ const flowNotes = {
     wires.classList.add("note-wires");
     wires.setAttribute("aria-hidden", "true");
     diagram.appendChild(wires);
-    if (typeof ResizeObserver !== "undefined") {
-      this.observer = new ResizeObserver(() => this.schedule());
-      this.observer.observe(diagram);
-    }
-    this.schedule();
   },
   // Fit complete one-line explanations after visible source, sharing slots on the same line.
   inlinePositions(items, width) {
@@ -1062,22 +1188,26 @@ const flowNotes = {
     });
     return positions;
   },
-  // Prefer gray inline notes, reserving centered cards and arrows only for overflow.
+  // Update the same layout policy for every mounted article after shared geometry changes.
   layout() {
-    const diagram = this.row?.querySelector(".with-notes");
+    this.rows.forEach(row => this.layoutRow(row));
+  },
+  // Prefer gray inline notes, reserving centered cards and arrows only for overflow.
+  layoutRow(row) {
+    const diagram = row.querySelector(".with-notes");
     if (!diagram || document.getElementById("tab-flow").hidden) return;
     const preElement = diagram.querySelector("pre.src");
     let pre = preElement.getBoundingClientRect();
     const notes = diagram.querySelector(".flow-notes");
     const wires = diagram.querySelector(".note-wires");
-    const markerId = this.row.id + "-note-arrow";
+    const markerId = row.id + "-note-arrow";
     // Only fixed markup enters innerHTML; all explanation text uses textContent.
     wires.innerHTML = '<defs><marker id="' + markerId + '" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z"/></marker></defs>';
     const sourceRange = document.createRange();
     sourceRange.selectNodeContents(preElement.querySelector("code"));
     const sourceRects = [...sourceRange.getClientRects()].filter(rect => rect.width > 0);
     const scrollLeft = preElement.scrollLeft;
-    const items = [...this.row.querySelectorAll("pre.src .chunk")].map((ch, i) => {
+    const items = [...row.querySelectorAll("pre.src .chunk")].map((ch, i) => {
       let anchor = ch.getBoundingClientRect();
       for (const text of sourceTextNodes(ch)) {
         const offset = text.textContent.search(/\S\s*$/);
@@ -1171,8 +1301,11 @@ document.querySelectorAll("article.row").forEach(row => {
 document.fonts?.ready.then(() => flowNotes.schedule());
 document.getElementById("toc-btn").addEventListener("click", () => toc.showModal());
 const tabs = [...document.querySelectorAll(".tabs .tab")];
+const tabScroll = new Map();
 // Switch panels and synchronize transient popups and persistent flow notes.
 function showTab(panelId) {
+  const previous = tabs.find(btn => btn.getAttribute("aria-selected") === "true")?.getAttribute("aria-controls");
+  if (previous !== panelId) tabScroll.set(previous, scrollY);
   closePinned();
   hidePeek();
   closeCallMenu();
@@ -1184,6 +1317,8 @@ function showTab(panelId) {
     const panel = document.getElementById(btn.getAttribute("aria-controls"));
     if (panel) panel.hidden = !active;
   });
+  // Restore the reading position when moving between the overview and detailed code.
+  if (previous !== panelId) window.scrollTo(0, tabScroll.get(panelId) || 0);
   if (panelId === "tab-flow") pick();
   else flowNotes.sync(null);
 }
@@ -1193,6 +1328,10 @@ document.querySelectorAll("#toc a").forEach(a => a.addEventListener("click", () 
   showTab("tab-flow");
 }));
 document.querySelectorAll(".step-ref").forEach(a => a.addEventListener("click", () => showTab("tab-flow")));
+document.querySelectorAll(".shallow-jump").forEach(a => a.addEventListener("click", e => {
+  e.preventDefault();
+  jumpToStep(a.getAttribute("href").slice(1));
+}));
 const byId = new Map();
 document.querySelectorAll(".ftree a").forEach(a => {
   const id = a.getAttribute("href").slice(1);
@@ -1217,6 +1356,7 @@ function mark(id) {
 }
 // Select the reading-line article while preserving a visible keyboard target.
 function pick() {
+  if (document.getElementById("tab-flow").hidden) return;
   const articles = document.querySelectorAll("article.row");
   let best = articles[0];
   articles.forEach(el => { if (el.getBoundingClientRect().top <= 150) best = el; });
@@ -1247,9 +1387,11 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
     title = html.escape(spec["title"])
     subtitle = html.escape(spec.get("subtitle", ""))
     labels = spec.get("labels") or {}
+    shallow = spec.get("scope") == "all"
     toc_label = html.escape(labels.get("toc", "Contents"))
     close_label = html.escape(labels.get("close", "Close"))
-    tab_flow_label = html.escape(labels.get("tabFlow", "Flow"))
+    tab_flow_label = html.escape(labels.get("tabFlow", "Detailed flow" if shallow else "Flow"))
+    tab_shallow_label = html.escape(labels.get("tabShallow", "Shallow flow"))
     tab_summary_label = html.escape(labels.get("tabSummary", "Libraries & Algorithms"))
     libraries_label = html.escape(labels.get("libraries", "Libraries"))
     algorithms_label = html.escape(labels.get("algorithms", "Algorithms"))
@@ -1314,6 +1456,18 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
 
     libraries_html = render_summary_list(spec.get("libraries") or [], "role", empty_label, branch_ids)
     algorithms_html = render_summary_list(spec.get("algorithms") or [], "summary", empty_label, branch_ids)
+    shallow_html = render_shallow_flow(spec, labels, empty_label) if shallow else ""
+    shallow_tab = (
+        f'<button class="tab active" id="btn-shallow" type="button" role="tab" aria-selected="true" aria-controls="tab-shallow">{tab_shallow_label}</button>'
+        if shallow else ""
+    )
+    shallow_panel = (
+        f'<section class="shallow-panel" id="tab-shallow" role="tabpanel" aria-labelledby="btn-shallow">{shallow_html}</section>'
+        if shallow else ""
+    )
+    flow_active = "" if shallow else " active"
+    flow_selected = "false" if shallow else "true"
+    flow_hidden = " hidden" if shallow else ""
 
     doc = (
         f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n'
@@ -1323,12 +1477,14 @@ def render_page(spec: dict, root: Path) -> tuple[str, list[str]]:
         f'<div class="header-actions"><button id="notes-btn" type="button" aria-pressed="false">{notes_label}</button>'
         f'<button id="toc-btn" type="button">{toc_label}</button></div></header>\n'
         f'<nav class="tabs" role="tablist">'
-        f'<button class="tab active" id="btn-flow" type="button" role="tab" aria-selected="true" aria-controls="tab-flow">{tab_flow_label}</button>'
+        f'{shallow_tab}'
+        f'<button class="tab{flow_active}" id="btn-flow" type="button" role="tab" aria-selected="{flow_selected}" aria-controls="tab-flow">{tab_flow_label}</button>'
         f'<button class="tab" id="btn-summary" type="button" role="tab" aria-selected="false" aria-controls="tab-summary">{tab_summary_label}</button>'
         f'</nav>\n'
         f'<dialog id="toc"><h2>{toc_label}</h2>{toc_links}'
         f'<form method="dialog"><button type="submit">{close_label}</button></form></dialog>\n'
-        f'<div class="layout" id="tab-flow" role="tabpanel" aria-labelledby="btn-flow">'
+        f'{shallow_panel}'
+        f'<div class="layout" id="tab-flow" role="tabpanel" aria-labelledby="btn-flow"{flow_hidden}>'
         f'<aside class="map" id="map"><ul class="ftree">{tree_html}</ul></aside>'
         f'<main>{"".join(main_parts)}</main></div>\n'
         f'<section class="summary-panel" id="tab-summary" role="tabpanel" aria-labelledby="btn-summary" hidden>'
@@ -1357,6 +1513,8 @@ def main() -> int:
 
     root_path = Path(args.root)
     spec = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))
+    if args.entry == "all":
+        spec.setdefault("scope", "all")
     html_doc, expected = render_page(spec, root_path)
     verify_html(html_doc, expected)
     out_path = resolve_output_path(root_path, args.out, args.out_dir, args.entry)

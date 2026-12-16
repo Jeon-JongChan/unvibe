@@ -34,6 +34,7 @@ Build the step list before writing any HTML.
 - Distinguish registration from execution for async callbacks and events. When a dynamic call target cannot be resolved statically, mark it as unresolved instead of guessing a representative implementation. In `all` scope, list statically visible candidates and label them as candidates.
 - Exclude library internals, generated code, and tests.
 - Treat source comments as context: do not assign flow explanations or steps to comment-only regions. Preserve their text; attach leading comments to the following code statement, and anchor explanations to actual code rather than comments.
+- For `all`, record the first step ID of each actual entry point in `entrySteps`. The shallow view shows these starts and their directly called functions only; do not invent links for unresolved calls. The detailed trace remains complete.
 
 Each step records: number, file, function, caller, target step numbers, and whether it is a branch step. Set `branch: true` only on steps belonging to an alternate, error, or fallback path off the main/happy path (not main-path steps that happen to sit inside a guard `if`); use the same rule on `links[].branch` when a shared step is called from an alternate/error branch. One excerpt gets one number. If a long function is split across multiple excerpts, each excerpt gets its own number and callers link to the first excerpt. The number belongs to the shown code, not its caller. Group consecutive steps into logical phase sections (`h2#pN`, e.g., setup, main flow, cleanup); for short single-phase traces, omit section headings and list steps directly in `#toc`. If a step changes while writing, update the list and every tree anchor and link that references it.
 
@@ -47,7 +48,8 @@ While tracing, also collect two concise summary lists for the second tab:
   ```json
   {
     "lang": "en", "title": "...", "subtitle": "...",
-    "labels": {"toc": "...", "close": "...", "tabFlow": "...", "tabSummary": "...", "libraries": "...", "algorithms": "...", "empty": "...", "flowNotes": "..."},
+    "scope": "all", "entrySteps": [1],
+    "labels": {"toc": "...", "close": "...", "tabFlow": "...", "tabShallow": "...", "shallowHint": "...", "unconnected": "...", "tabSummary": "...", "libraries": "...", "algorithms": "...", "empty": "...", "flowNotes": "..."},
     "sections": [{"id": "p1", "title": "..."}],
     "unconnected": ["path/File.ext"],
     "libraries": [{"name": "...", "role": "...", "steps": [1]}],
@@ -56,9 +58,11 @@ While tracing, also collect two concise summary lists for the second tab:
   }
   ```
   Localize all `labels` in the page language; omit optional keys (`section`, `branch`, `unconnected`, `steps` on summary items, `src`, `links`) when unused. Chunk `start`/`end` are 1-based file line numbers, `caller` is `"path/File.ext · function"` (or entry launcher/unresolved), `src` names project code or library, and `links[].after` is the substring immediately after which `→ N` is inserted.
+  Set `scope: "all"` and `entrySteps` for whole-project traces; omit them for named-function or `start` traces. In `all`, localize `tabShallow` as Shallow flow and `tabFlow` as Detailed flow. The CLI also recognizes the existing `--entry all` convention when `scope` is omitted.
 - **Fallback (no Python 3.9+, or non-UTF-8 source rejected by `render.py`)**: read [page.md](page.md) and [tone.md](tone.md) in this skill's directory and write the single HTML file directly (default `.docs/YYYY-MM-DD-HHMM-<entry>-flow.html` using current local time, `all` for `all` scope, sanitized `<entry>` in `[A-Za-z0-9_-]`, fallback `entry`, and `-2`/`-3` suffixes on collision).
 - Single file, no CDN, no external assets. Write prose in the user's language using concise, formal style.
-- Include the top-level Flow notes toggle: when enabled, prefer gray single-line explanations beside the selected step's code; use non-overlapping side cards and arrows only where there is insufficient space for the full explanation. Follow [page.md](page.md#flow-notes-option) for both rendering paths.
+- For `all`, open on the Shallow flow tab and let each role summary open its corresponding Detailed flow step. Follow [page.md](page.md#shallow-flow-tab) without duplicating source excerpts or expanding callees' internal calls in the shallow view.
+- Include the top-level Flow notes toggle: when enabled, show the selected step and its immediate preceding/following steps, preferring gray single-line explanations with a red arrow pointing toward code. Use non-overlapping side cards and connectors only where there is insufficient space for the full explanation; wrap long cards to readable line lengths. Follow [page.md](page.md#flow-notes-option) for both rendering paths.
 
 ## 4. Final check
 

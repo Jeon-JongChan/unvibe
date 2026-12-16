@@ -18,6 +18,7 @@ Explain the statement's input, output, and reason in one or two concise sentence
 - reused template sentences across distinct statements, or generic language-mechanics commentary ("fixes the shape", "assigns a value") unless the mechanic itself is the point
 - stacking clauses so the result is hard to find
 - unexplained jargon where a plain word works
+- copying an entire call, object/table literal, configuration block, or long argument list into the explanation; summarize its role and group related settings by purpose instead, naming individual values only when essential to understand the behavior
 
 Prefer one compact sentence that reads naturally beside code. Do not pad it with generic sentences about how the next statement uses a variable; use a second sentence only when it adds necessary context.
 

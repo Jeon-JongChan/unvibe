@@ -58,7 +58,7 @@ Examples below are natural-language prompts, not shell commands:
 |---------|-------|
 | `unvibe <function>` | Trace reachable happy-path project calls depth-first from a named function. |
 | `unvibe start` | Trace reachable happy-path project calls depth-first from the program's entry point. |
-| `unvibe all` | Trace every project call relationship, including alternate branches and error paths, marking unresolved dynamic calls. |
+| `unvibe all` | Trace every project call relationship, including alternate branches and error paths. Start with a shallow view of entry points and direct calls, then open detailed steps as needed; unresolved dynamic calls stay marked. |
 | `unvibe-reflow` | Reorder function declarations using an existing unvibe HTML page or call trace. |
 
 For explicit skill invocation, use `$unvibe start` in Codex or `/unvibe start` in Cursor, Claude Code, and Antigravity (same pattern for `unvibe-reflow`).
@@ -71,6 +71,7 @@ Output is saved to `.docs/` by default (unless another directory is specified), 
 
 | Action | Behavior |
 |---|---|
+| Open a step in Shallow flow (`all`) | Switch to its Detailed flow code; the shallow view stops after direct calls |
 | Hover statement | Show floating tooltip with origin label |
 | Click / tap / `Enter` / `Space` | Pin or unpin tooltip on that statement |
 | Double-click identifier | Highlight all matching identifiers in the current step |
