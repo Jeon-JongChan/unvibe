@@ -409,8 +409,9 @@ pre.src .lnums { flex:none; text-align:right; color:#78716c; font-size:11px; lin
 pre.src code { flex:1; min-width:0; font:inherit; color:inherit; background:transparent; }
 .code-frame { overflow:auto; }
 .code-diagram { position:relative; }
-.code-diagram.with-notes { display:grid; grid-template-columns:minmax(280px,1fr) clamp(300px,32%,460px); gap:48px; min-width:660px; align-items:center; }
-.code-diagram.with-notes pre.src { min-width:0; }
+/* Size each flow to its source, cap long lines, and give all remaining width to notes. */
+.code-diagram.with-notes { display:grid; grid-template-columns:fit-content(min(900px,60%,calc(100% - 348px))) minmax(300px,1fr); gap:48px; min-width:660px; align-items:center; }
+.code-diagram.with-notes pre.src { min-width:280px; }
 .flow-notes { position:relative; min-width:0; }
 .flow-note { position:absolute; left:0; right:0; z-index:2; padding:8px 10px; border:1px solid #a8a29e;
   background:#fffbeb; color:var(--ink); font:13px/1.6 system-ui,sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
